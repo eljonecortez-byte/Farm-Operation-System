@@ -5,6 +5,9 @@
  *  - Works offline (saved on the phone, sent at the next sync).
  *  - Status colours (Valid / Completed green, On Track blue, For Review yellow, Invalid / Behind red) never change.
  *
+ *  v4.9.0: plantation photos (images/farm-1.jpg … farm-6.jpg) — sign-in slideshow, sidebar header,
+ *  dashboard welcome banner and a soft page background. Each user picks a photo (or "changes daily" / none).
+ *
  * Load LAST in index.html:  <script src="js/theme.js"></script>
  */
 
@@ -18,13 +21,69 @@ const THEMES = {
 };
 const THEME_MODE_LABELS = [['light', '☀️ Light'], ['dark', '🌙 Dark'], ['auto', '📱 Same as phone']];
 const THEME_LS = 'farmops-theme';
+const THEME_PHOTOS = 6;   // images/farm-1.jpg … images/farm-6.jpg (+ farm-N-thumb.jpg)
+const THEME_STRENGTH = { soft: 0.88, medium: 0.78, off: 1 };
 
 const themeService = {
-  current: { colour: 'palm', mode: 'light' },
+  current: { colour: 'palm', mode: 'light', photo: 'auto', strength: 'soft' },
 
   parse(v) {
-    const [colour, mode] = String(v || '').split('|');
-    return { colour: THEMES[colour] ? colour : 'palm', mode: ['light', 'dark', 'auto'].includes(mode) ? mode : 'light' };
+    const [colour, mode, photo, strength] = String(v || '').split('|');
+    const photos = ['auto', 'none'].concat(Array.from({ length: THEME_PHOTOS }, (x, i) => String(i + 1)));
+    return {
+      colour: THEMES[colour] ? colour : 'palm', mode: ['light', 'dark', 'auto'].includes(mode) ? mode : 'light',
+      photo: photos.includes(photo) ? photo : 'auto', strength: THEME_STRENGTH[strength] ? strength : 'soft'
+    };
+  },
+
+  value(t) { return [t.colour, t.mode, t.photo, t.strength].join('|'); },
+
+  /** Photo number to use today (1–6), or 0 for none. */
+  photoNo(t) {
+    if (t.photo === 'none') return 0;
+    if (t.photo !== 'auto') return parseInt(t.photo, 10);
+    const d = new Date();
+    const day = Math.floor((d - new Date(d.getFullYear(), 0, 0)) / 86400000);
+    return (day % THEME_PHOTOS) + 1;
+  },
+
+  /** Sets the photo, theme tints and the page veil (CSS variables used by css()). */
+  applyPhotos() {
+    const t = this.current;
+    const html = document.documentElement;
+    const n = this.photoNo(t);
+    const rgba = (hex, a) => `rgba(${parseInt(hex.slice(1, 3), 16)}, ${parseInt(hex.slice(3, 5), 16)}, ${parseInt(hex.slice(5, 7), 16)}, ${a})`;
+    const c = THEMES[t.colour].c;
+    const dark = html.dataset.mode === 'dark';
+    html.style.setProperty('--bg-photo', n ? `url("images/farm-${n}.jpg")` : 'none');
+    html.style.setProperty('--tint-a', rgba(c[0], n ? 0.88 : 1));
+    html.style.setProperty('--tint-b', rgba(c[1], n ? 0.55 : 1));
+    html.style.setProperty('--tint-c', rgba(c[1], n ? 0.68 : 1));
+    html.style.setProperty('--veil', dark ? `rgba(11, 17, 32, ${THEME_STRENGTH[t.strength]})` : `rgba(248, 250, 252, ${THEME_STRENGTH[t.strength]})`);
+    html.dataset.photo = n ? 'on' : 'off';
+    html.dataset.photoPage = n && t.strength !== 'off' ? 'on' : 'off';
+  },
+
+  /** Sign-in screen: slow slideshow of every photo (re-added whenever the sign-in box is drawn again). */
+  loginSlideshow() {
+    const w = document.getElementById('login-view-wrapper');
+    if (!w) return;
+    const add = () => {
+      if (w.querySelector('.lg-slide')) return;
+      const html = Array.from({ length: THEME_PHOTOS }, (x, i) => `<div class="lg-slide${i === 0 ? ' on' : ''}" style="background-image:url('images/farm-${i + 1}.jpg')"></div>`).join('') + '<div class="lg-veil"></div>';
+      w.insertAdjacentHTML('afterbegin', html);
+    };
+    add();
+    new MutationObserver(add).observe(w, { childList: true });
+    let i = 0;
+    setInterval(() => {
+      if (document.hidden || getComputedStyle(w).display === 'none') return;
+      const s = w.querySelectorAll('.lg-slide');
+      if (!s.length) return;
+      s[i % s.length].classList.remove('on');
+      i = (i + 1) % s.length;
+      s[i].classList.add('on');
+    }, 6000);
   },
 
   isDark(mode) {
@@ -48,7 +107,22 @@ const themeService = {
     const text = (colours, fg) => colours.map((c) => `${D} [style*="color:${c}"], ${D} [style*="color: ${c}"]`).join(', ') + ` { color:${fg} !important; }\n`;
     out += `
       /* brand areas keep the strong theme colour in light and dark */
-      .sidebar-header { background: linear-gradient(135deg, var(--brand-1) 0%, var(--brand-2) 100%) !important; }
+      .sidebar-header { background: linear-gradient(135deg, var(--tint-a, var(--brand-1)) 0%, var(--tint-b, var(--brand-2)) 100%), var(--bg-photo, none) center 40% / cover, linear-gradient(135deg, var(--brand-1), var(--brand-2)) !important; }
+      .sidebar-header h1, .sidebar-header p { text-shadow: 0 1px 3px rgba(0, 0, 0, 0.35); color: #ffffff !important; }
+      .sidebar-header p { opacity: 0.9; }
+      .welcome-hero { background: linear-gradient(90deg, var(--tint-a, var(--brand-1)) 0%, var(--tint-c, var(--brand-2)) 45%, rgba(0, 0, 0, 0.05) 100%), var(--bg-photo, none) center 45% / cover, linear-gradient(135deg, var(--brand-1), var(--brand-3)) !important; min-height: 170px; }
+      html[data-photo="on"] .welcome-hero svg { display: none; }
+      html[data-photo-page="on"] body { background-color: transparent !important; }
+      html[data-photo-page="on"] { background-color: var(--bg-page); }
+      html[data-photo-page="on"] body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+        background: linear-gradient(var(--veil), var(--veil)), var(--bg-photo) center / cover no-repeat; }
+      #login-view-wrapper { position: relative; overflow: hidden; }
+      #login-view-wrapper > :not(.lg-slide):not(.lg-veil) { position: relative; z-index: 2; }
+      .lg-slide { position: absolute; inset: 0; background-size: cover; background-position: center; opacity: 0; transition: opacity 1.6s ease; animation: lgZoom 16s ease-in-out infinite alternate; z-index: 0; }
+      .lg-slide.on { opacity: 1; }
+      .lg-veil { position: absolute; inset: 0; z-index: 1; background: linear-gradient(135deg, var(--tint-a, rgba(6, 78, 59, 0.85)) 0%, rgba(0, 0, 0, 0.35) 60%, var(--tint-b, rgba(22, 101, 52, 0.55)) 100%); }
+      @keyframes lgZoom { from { transform: scale(1.03); } to { transform: scale(1.12); } }
+      @media (prefers-reduced-motion: reduce) { .lg-slide { animation: none; transition: none; } }
       .user-avatar { background: linear-gradient(135deg, var(--brand-3), var(--brand-2)); }
       .btn-primary { background-color: var(--brand-2); border-color: var(--brand-2); }
       .btn-primary:hover { background-color: var(--brand-3); }
@@ -114,8 +188,8 @@ const themeService = {
     return out;
   },
 
-  apply(colour, mode) {
-    const t = this.parse(colour + '|' + mode);
+  apply(colour, mode, photo, strength) {
+    const t = this.parse([colour, mode, photo || this.current.photo, strength || this.current.strength].join('|'));
     this.current = t;
     const html = document.documentElement;
     html.dataset.theme = t.colour;
@@ -128,7 +202,8 @@ const themeService = {
     }
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute('content', html.dataset.mode === 'dark' ? '#111827' : THEMES[t.colour].c[1]);
-    try { localStorage.setItem(THEME_LS, t.colour + '|' + t.mode); } catch (e) { /* private mode */ }
+    this.applyPhotos();
+    try { localStorage.setItem(THEME_LS, this.value(t)); } catch (e) { /* private mode */ }
   },
 
   /** Theme of the signed-in user (a change waiting to sync on this phone wins). */
@@ -138,7 +213,7 @@ const themeService = {
       const p = JSON.parse(localStorage.getItem(THEME_LS + '-pending') || 'null');
       if (p && user && p.userId === user.userId) v = p.value;
     } catch (e) { /* ignore */ }
-    if (v) { const t = this.parse(v); this.apply(t.colour, t.mode); }
+    if (v) { const t = this.parse(v); this.apply(t.colour, t.mode, t.photo, t.strength); }
   }
 };
 
@@ -147,7 +222,8 @@ const themeService = {
   let saved = '';
   try { saved = localStorage.getItem(THEME_LS) || ''; } catch (e) { /* ignore */ }
   const t = themeService.parse(saved);
-  themeService.apply(t.colour, t.mode);
+  themeService.apply(t.colour, t.mode, t.photo, t.strength);
+  try { themeService.loginSlideshow(); } catch (e) { /* no sign-in screen */ }
   if (window.matchMedia) {
     const mq = matchMedia('(prefers-color-scheme: dark)');
     const onChange = () => { if (themeService.current.mode === 'auto') themeService.apply(themeService.current.colour, 'auto'); };
@@ -178,18 +254,34 @@ Object.assign(FarmOpsApp.prototype, {
               style="border:2px solid ${k === cur.mode ? 'var(--text-main)' : 'var(--border)'};border-radius:12px;padding:9px 14px;background:var(--bg-surface);color:var(--text-main);cursor:pointer;font:inherit;font-size:13.5px;font-weight:600;">${l}</button>`).join('')}
         </div>
         <div class="form-helper" style="margin-top:10px;">Status colours (green Valid / Completed, blue On Track, yellow For Review, red Invalid / Behind) stay the same in every theme.</div>
+        <div style="font-weight:700;margin-top:18px;">🖼️ Background Photo</div>
+        <div class="form-helper">For the side menu, the welcome banner and the soft page background. The sign-in screen always shows all photos.</div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px;margin-top:8px;">
+          ${[['auto', '🔄 Changes daily', themeService.photoNo({ photo: 'auto' })]].concat(Array.from({ length: THEME_PHOTOS }, (x, i) => [String(i + 1), 'Photo ' + (i + 1), i + 1])).concat([['none', '🚫 None', 0]]).map(([k, l, n]) => `
+            <button type="button" onclick="app.themeChoose(null, null, '${k}')" aria-pressed="${k === cur.photo}"
+              style="border:2px solid ${k === cur.photo ? 'var(--text-main)' : 'var(--border)'};border-radius:12px;padding:0;overflow:hidden;background:var(--bg-surface);color:var(--text-main);cursor:pointer;font:inherit;">
+              <span style="display:block;height:54px;${n ? `background:url('images/farm-${n}-thumb.jpg') center / cover;` : 'background-color:var(--bg-hover);'}"></span>
+              <span style="display:block;padding:4px;font-size:12px;font-weight:600;">${e(l)}</span>
+            </button>`).join('')}
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px;font-size:13px;">
+          <span>Page background:</span>
+          ${[['soft', 'Soft'], ['medium', 'Medium'], ['off', 'Off']].map(([k, l]) => `
+            <button type="button" onclick="app.themeChoose(null, null, null, '${k}')" aria-pressed="${k === cur.strength}"
+              style="border:2px solid ${k === cur.strength ? 'var(--text-main)' : 'var(--border)'};border-radius:999px;padding:5px 12px;background:var(--bg-surface);color:var(--text-main);cursor:pointer;font:inherit;font-size:13px;">${l}</button>`).join('')}
+        </div>
       </div>`;
   },
 
-  async themeChoose(colour, mode) {
+  async themeChoose(colour, mode, photo, strength) {
     const cur = themeService.current;
-    const next = { colour: colour || cur.colour, mode: mode || cur.mode };
-    themeService.apply(next.colour, next.mode);
+    const next = { colour: colour || cur.colour, mode: mode || cur.mode, photo: photo || cur.photo, strength: strength || cur.strength };
+    themeService.apply(next.colour, next.mode, next.photo, next.strength);
     const card = document.getElementById('theme-card');
     if (card) card.outerHTML = this.themePickerHtml();
     const user = auth.getCurrentUser();
     if (!user) return;
-    const value = next.colour + '|' + next.mode;
+    const value = themeService.value(themeService.current);
     try { localStorage.setItem(THEME_LS + '-pending', JSON.stringify({ userId: user.userId, value })); } catch (e) { /* ignore */ }
     await this.themeSyncPending();
   },
@@ -202,7 +294,7 @@ Object.assign(FarmOpsApp.prototype, {
     if (!p || !user || p.userId !== user.userId || !navigator.onLine || !auth.getToken()) return;
     const t = themeService.parse(p.value);
     try {
-      const res = await syncService.apiCall('SET_THEME', { colour: t.colour, mode: t.mode });
+      const res = await syncService.apiCall('SET_THEME', { colour: t.colour, mode: t.mode, photo: t.photo, strength: t.strength });
       await auth.updateProfile({ ...auth.getCurrentUser(), theme: res.theme });
       const still = JSON.parse(localStorage.getItem(THEME_LS + '-pending') || 'null');
       if (still && still.value === p.value) localStorage.removeItem(THEME_LS + '-pending');
