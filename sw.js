@@ -1,5 +1,5 @@
 // Service Worker for Coconut Farm Operations & KPI Management System
-const CACHE_NAME = 'farmops-kpi-v4.8.2';
+const CACHE_NAME = 'farmops-kpi-v4.9.0';
 
 const ASSETS_TO_CACHE = [
   './',
@@ -23,13 +23,30 @@ const ASSETS_TO_CACHE = [
   './icons/icon.svg'
 ];
 
+// Background photos (v4.9): cached when available — a missing photo never stops the app from installing
+const IMAGE_ASSETS = [
+  './images/farm-1.jpg',
+  './images/farm-1-thumb.jpg',
+  './images/farm-2.jpg',
+  './images/farm-2-thumb.jpg',
+  './images/farm-3.jpg',
+  './images/farm-3-thumb.jpg',
+  './images/farm-4.jpg',
+  './images/farm-4-thumb.jpg',
+  './images/farm-5.jpg',
+  './images/farm-5-thumb.jpg',
+  './images/farm-6.jpg',
+  './images/farm-6-thumb.jpg',
+];
+
 // Install Event - Pre-cache core application shell
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => {
       console.log('[SW] Pre-caching offline assets for FarmOps');
       // cache: 'reload' = always take the newest files from the server (not the browser's HTTP cache)
-      return cache.addAll(ASSETS_TO_CACHE.map((url) => new Request(url, { cache: 'reload' })));
+      return cache.addAll(ASSETS_TO_CACHE.map((url) => new Request(url, { cache: 'reload' })))
+        .then(() => Promise.allSettled(IMAGE_ASSETS.map((url) => cache.add(new Request(url, { cache: 'reload' })))));
     }).then(() => self.skipWaiting())
   );
 });
