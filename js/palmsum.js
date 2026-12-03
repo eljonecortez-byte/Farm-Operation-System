@@ -101,7 +101,7 @@ Object.assign(FarmOpsApp.prototype, {
       row.problem += num(r.problemPalms);
       row.wh += shares ? (shares.get(r.reportId) || 0) : (num(r.manpowerCount) || num(r.manpower) || 1) * (num(r.hoursWorked) || defHours);   // this census' share of the day
       row.censuses++;
-      if (String(r.date || '') > row.last) row.last = String(r.date || '');
+      if (String(r.date || '') >= row.last) { row.last = String(r.date || ''); row.lastUser = r.userId; }
     });
 
     // filters
@@ -136,7 +136,20 @@ Object.assign(FarmOpsApp.prototype, {
     const inScope = auth.getAuthorizedBlocks().filter((b) => (b.status || 'Active') !== 'Deactivated');
     const censused = new Set([...rows.values()].filter((r) => r.blk).map((r) => r.blk.blockId));
     const noCensus = inScope.filter((b) => !censused.has(b.blockId)).length;
-    return { owners: ownerList, farms, noPalmCount, noCensus, reportCount: reports.length };
+    // census days (one supervisor, one date) for ✏️ Edit hours
+    const days = new Map();
+    reports.forEach((r) => {
+      const date = String(r.date || '').slice(0, 10);
+      const k = r.userId + '|' + date;
+      if (!days.has(k)) days.set(k, { userId: r.userId, name: r.employeeName || r.userId, date, forms: 0, palms: 0, hours: 0, when: '', manpower: 0 });
+      const d = days.get(k);
+      d.forms++;
+      d.palms += PS_CATS.reduce((s2, c) => s2 + num(r[c.key]), 0);
+      const when = String(r.timestamp || r.createdTimestamp || r.serverTimestamp || '');
+      if (num(r.hoursWorked) > 0 && when >= d.when) { d.hours = num(r.hoursWorked); d.when = when; }
+      d.manpower = Math.max(d.manpower, num(r.manpowerCount) || num(r.manpower) || 0);
+    });
+    return { owners: ownerList, farms, noPalmCount, noCensus, reportCount: reports.length, days: [...days.values()], defHours };
   },
 
   async renderPalmSummaryView(container) {
@@ -149,6 +162,7 @@ Object.assign(FarmOpsApp.prototype, {
           <p style="font-size:13px;color:var(--text-muted);">Palm census per land owner from Palm Category Activity reports &bull; ${auth.isAdmin() ? 'all Farm &amp; Blocks' : 'your Farm &amp; Blocks only'}</p>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          ${auth.isAdmin() ? '<button class="btn btn-outline" onclick="app.psEditHours()">✏️ Edit hours</button>' : ''}
           <button class="btn btn-outline" onclick="app.psRefresh()">🔄 Refresh</button>
           <button class="btn btn-primary" onclick="app.psExport()">📊 Export to Excel</button>
         </div>
@@ -224,7 +238,7 @@ Object.assign(FarmOpsApp.prototype, {
               <td class="ps-prob">${n(o.problem)}</td>${regCols(o.registered, o.diff, o.regRows && o.regRows < o.rows.length)}${prodCols(o)}
               <td class="ps-total">${o.total.toLocaleString()}</td></tr>` +
             (open ? o.rows.map((r) => `<tr class="ps-row">
-              <td class="ps-name">${e(r.parcel)} &bull; ${e(r.info.full.replace(/^Farm 0+(\d)/, 'Farm $1'))} <span class="ps-sub">census ${short(r.last)}${r.censuses > 1 ? ` &bull; ${r.censuses} ranges/reports` : ''}</span></td>
+              <td class="ps-name">${e(r.parcel)} &bull; ${e(r.info.full.replace(/^Farm 0+(\d)/, 'Farm $1'))} <span class="ps-sub">census ${short(r.last)}${r.censuses > 1 ? ` &bull; ${r.censuses} ranges/reports` : ''}</span>${auth.isAdmin() && r.lastUser ? ` <button type="button" class="btn btn-outline" style="padding:2px 8px;font-size:11.5px;" title="Edit the hours of this census day" onclick="event.stopPropagation(); app.psEditHours('${e(r.lastUser)}', '${e(r.last)}')">✏️ hours</button>` : ''}</td>
               ${PS_CATS.map((c) => `<td>${n(r.v[c.key])}</td>`).join('')}
               <td class="ps-prob">${n(r.problem)}</td>${regCols(r.registered, r.total - r.registered, false)}${prodCols(r)}
               <td class="ps-total">${r.total.toLocaleString()}</td></tr>`).join('') : '');
@@ -252,6 +266,87 @@ Object.assign(FarmOpsApp.prototype, {
         ${f.showReg && d.noPalmCount ? `<br>⚠️ <strong>${d.noPalmCount}</strong> parcel(s) here have no registered Palm Count yet (shown as —${d.owners.some((o) => o.regRows && o.regRows < o.rows.length) ? '; * = only part of the land owner\'s parcels have one' : ''}). Add it in Land Owner Enrollment ✏️ or the Palm Count column of the FarmsAndBlocks sheet.` : ''}
         ${d.noCensus ? `<br>${d.noCensus} parcel / Farm &amp; Block row(s) you can see have no census yet.` : ''}
       </div>`;
+  },
+
+  /** Administrator: correct Hours Worked / Manpower of every census form of one supervisor on one date. */
+  psEditHours(userId, date) {
+    const d = this._psData;
+    if (!d || !d.days.length) { this.showToast('No census reports to edit.', 'warning'); return; }
+    const e = (v) => this.esc(v);
+    const sups = [...new Map(d.days.map((x) => [x.userId, x.name])).entries()].sort((a, b) => String(a[1]).localeCompare(String(b[1])));
+    const firstUser = userId && sups.some(([u]) => u === userId) ? userId : sups[0][0];
+    document.getElementById('form-modal-title').textContent = '✏️ Edit hours of a census day';
+    document.getElementById('form-modal-body').innerHTML = `
+      <div class="form-helper" style="margin-bottom:12px;">Changes <strong>Hours Worked</strong> (and Manpower) on <strong>every</strong> Palm Category form of that supervisor on that date. The palm counts are not changed.</div>
+      <div class="form-grid-2">
+        <div class="form-group"><label class="form-label required">Supervisor</label>
+          <select id="psh-user" class="form-control">${sups.map(([u, n]) => `<option value="${e(u)}" ${u === firstUser ? 'selected' : ''}>${e(n)}</option>`).join('')}</select></div>
+        <div class="form-group"><label class="form-label required">Date</label><select id="psh-date" class="form-control"></select></div>
+      </div>
+      <div id="psh-info" class="card" style="padding:10px 12px;font-size:13px;margin-bottom:12px;background:var(--bg-hover);"></div>
+      <div class="form-grid-2">
+        <div class="form-group"><label class="form-label required">⏱️ Hours worked that day (whole day)</label>
+          <input type="number" id="psh-hours" class="form-control" min="0.5" max="24" step="0.5" /></div>
+        <div class="form-group"><label class="form-label required">Manpower</label>
+          <input type="number" id="psh-mp" class="form-control" min="1" step="1" /></div>
+      </div>
+      <div id="psh-calc" class="form-helper"></div>`;
+    const userSel = document.getElementById('psh-user');
+    const dateSel = document.getElementById('psh-date');
+    const day = () => d.days.find((x) => x.userId === userSel.value && x.date === dateSel.value);
+    const calc = () => {
+      const x = day(); if (!x) return;
+      const h = parseFloat(document.getElementById('psh-hours').value) || 0, m = parseFloat(document.getElementById('psh-mp').value) || 0;
+      const wh = h * m;
+      document.getElementById('psh-calc').innerHTML = wh > 0 && x.palms > 0
+        ? `New result: ${m} × ${h} h = <strong>${wh} worker-hours</strong> for ${x.palms.toLocaleString()} palms → <strong>${(wh * 60 / x.palms).toFixed(1)} min per palm</strong>.` : '';
+    };
+    const fillDay = () => {
+      const x = day(); if (!x) return;
+      document.getElementById('psh-info').innerHTML = `<strong>${e(x.name)}</strong> &bull; ${e(x.date)} &bull; ${x.forms} form(s) &bull; ${x.palms.toLocaleString()} palms<br>
+        Now: ${x.hours ? `${x.hours} hours` : `no hours typed (counted as ${d.defHours})`} &bull; manpower ${x.manpower || 1}`;
+      document.getElementById('psh-hours').value = x.hours || d.defHours;
+      document.getElementById('psh-mp').value = x.manpower || 1;
+      calc();
+    };
+    const fillDates = (pick) => {
+      const ds = d.days.filter((x) => x.userId === userSel.value).sort((a, b) => b.date.localeCompare(a.date));
+      dateSel.innerHTML = ds.map((x) => `<option value="${e(x.date)}" ${x.date === pick ? 'selected' : ''}>${e(x.date)} — ${x.forms} form(s), ${x.palms} palms</option>`).join('');
+      fillDay();
+    };
+    userSel.onchange = () => fillDates();
+    dateSel.onchange = fillDay;
+    document.getElementById('psh-hours').oninput = calc;
+    document.getElementById('psh-mp').oninput = calc;
+    fillDates(date);
+    const btn = document.getElementById('form-modal-submit-btn');
+    btn.style.display = '';
+    btn.textContent = '💾 Save hours';
+    btn.onclick = async () => {
+      if (!navigator.onLine) { this.showToast('Editing hours needs internet.', 'warning'); return; }
+      const hours = parseFloat(document.getElementById('psh-hours').value);
+      const manpower = parseFloat(document.getElementById('psh-mp').value);
+      if (!(hours > 0 && hours <= 24)) { this.showToast('Hours must be between 0.5 and 24.', 'warning'); return; }
+      if (!(manpower >= 1)) { this.showToast('Manpower must be at least 1.', 'warning'); return; }
+      btn.disabled = true;
+      try {
+        const res = await syncService.apiCall('SET_DAY_HOURS', { activityType: 'Palm Category Activity', userId: userSel.value, date: dateSel.value, hoursWorked: hours, manpower });
+        // update this phone right away, then download the reports again
+        const local = await db.getAll('reports');
+        for (const r of local) {
+          if (r.activityType === 'Palm Category Activity' && r.userId === userSel.value && String(r.date || '').slice(0, 10) === dateSel.value) {
+            await db.put('reports', { ...r, hoursWorked: hours, manpowerCount: manpower });
+          }
+        }
+        this.closeModal('form-modal');
+        this.showToast(res.message || 'Hours saved.', 'success');
+        try { await syncService.pullReports({ activityType: 'Palm Category Activity' }); } catch (err) { /* local copy already updated */ }
+        await this.psRender();
+      } catch (err) {
+        this.showToast(err.message, 'error');
+      } finally { btn.disabled = false; }
+    };
+    this.openModal('form-modal');
   },
 
   psToggle(key) {
