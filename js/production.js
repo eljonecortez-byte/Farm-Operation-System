@@ -1,10 +1,10 @@
 /**
  * FARM OPERATIONS, ACTIVITY MONITORING & KPI MANAGEMENT SYSTEM
- * Production & Services Monitoring (v5.0.0)
+ * Production & Services Monitoring (v5.0.1 — lot code date is DDMMYYYY)
  *
  *  - Only Administrators and Production Supervisors can open it (the server checks every call).
  *  - Inventory: stock on hand per item, each item opens into its lots, each lot into its movements.
- *  - Receiving: every entry gets a lot code  CODE + MMDDYYYY (date received) + "-" + batch (B001…),
+ *  - Receiving: every entry gets a lot code  CODE + DDMMYYYY (date received) + "-" + batch (B001…),
  *    the code is looked up in the Code Dictionary.
  *  - Withdrawal: scan / type a lot code, never more than its balance.
  *  - Production logs (BOF, MTPX, BOPX, FPJ, IMO, SLF, KAA): a batch stays open until harvest;
@@ -42,8 +42,8 @@ Object.assign(FarmOpsApp.prototype, {
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   },
-  prodMdY(ymd) { const p = String(ymd || '').split('-'); return p.length === 3 ? p[1] + p[2] + p[0] : ''; },
-  prodShort(ymd) { const p = String(ymd || '').split('-'); return p.length === 3 ? `${p[1]}/${p[2]}/${p[0].slice(2)}` : ''; },
+  prodDmY(ymd) { const p = String(ymd || '').split('-'); return p.length === 3 ? p[2] + p[1] + p[0] : ''; },   // day, month, year
+  prodShort(ymd) { const p = String(ymd || '').split('-'); return p.length === 3 ? `${p[2]}/${p[1]}/${p[0].slice(2)}` : ''; },   // dd/mm/yy
   prodFmt(n) { return (Math.round((Number(n) || 0) * 100) / 100).toLocaleString(); },
   prodBatch(v) {
     const s = String(v || '').trim().toUpperCase().replace(/\s+/g, '');
@@ -418,11 +418,11 @@ Object.assign(FarmOpsApp.prototype, {
     const b = document.getElementById('pr-r-batch');
     if (!b.dataset.typed) b.value = code ? this.prodNextBatch(code) : '';
     const batch = this.prodBatch(b.value);
-    const lot = code && date && batch ? code + this.prodMdY(date) + '-' + batch : '';
+    const lot = code && date && batch ? code + this.prodDmY(date) + '-' + batch : '';
     const dup = lot && this.prodLots().some((l) => l.lotCode === lot);
     document.getElementById('pr-r-lot').textContent = lot || '—';
     document.getElementById('pr-r-how').textContent = dup ? 'This lot code already exists. Change the batch number.'
-      : lot ? `${code} (dictionary) + ${this.prodMdY(date)} (date received) + ${batch}` : 'Pick an item and the date received.';
+      : lot ? `${code} (dictionary) + ${this.prodDmY(date)} (date received) + ${batch}` : 'Pick an item and the date received.';
     document.getElementById('pr-r-save').disabled = !lot || dup;
   },
   async prodRecSubmit() {
@@ -604,10 +604,10 @@ Object.assign(FarmOpsApp.prototype, {
       const lotEl = document.getElementById(`pr-l-lot-${s.id}`);
       if (!lotEl) return;
       const hd = (document.getElementById(`pr-l-${s.id}-harvestDate`) || {}).value || '';
-      const lot = batch && hd ? form.code + this.prodMdY(hd) + '-' + batch : '';
+      const lot = batch && hd ? form.code + this.prodDmY(hd) + '-' + batch : '';
       const dup = lot && this.prodLots().some((l) => l.lotCode === lot);
       lotEl.textContent = lot || '—';
-      document.getElementById(`pr-l-how-${s.id}`).textContent = dup ? 'This lot code already exists.' : `${form.code} (dictionary) + ${hd ? this.prodMdY(hd) : 'harvest date'} + ${batch || 'batch no.'}`;
+      document.getElementById(`pr-l-how-${s.id}`).textContent = dup ? 'This lot code already exists.' : `${form.code} (dictionary) + ${hd ? this.prodDmY(hd) : 'harvest date'} + ${batch || 'batch no.'}`;
     });
   },
 
@@ -626,7 +626,7 @@ Object.assign(FarmOpsApp.prototype, {
     values.batchNumber = this.prodLogBatchNo();
     if (!values.batchNumber) { this.showToast('Batch number is required.', 'warning'); return; }
     if (stage.harvest && !(values.harvestQty > 0)) { this.showToast('Enter the harvested quantity.', 'warning'); return; }
-    if (stage.harvest && !confirm(`Harvest and close ${form.code} batch ${values.batchNumber}?\nLot code: ${form.code}${this.prodMdY(values.harvestDate)}-${values.batchNumber}`)) return;
+    if (stage.harvest && !confirm(`Harvest and close ${form.code} batch ${values.batchNumber}?\nLot code: ${form.code}${this.prodDmY(values.harvestDate)}-${values.batchNumber}`)) return;
     const entry = { entryId: this.prodNewId('L'), kind: 'log', form: st.logForm, stage: stage.id, values };
     const r = await this.prodSubmit(entry, `${form.code} ${values.batchNumber} · ${stage.title}`);
     if (!r) return;
@@ -662,7 +662,7 @@ Object.assign(FarmOpsApp.prototype, {
           <label>Minimum stock<input id="pr-c-min" inputmode="decimal" value="${ed && ed.minStock ? ed.minStock : ''}" placeholder="0"></label>
           <div class="full pr-row"><button class="pr-btn" type="submit">${ed ? 'Save changes' : '+ Add code'}</button>${ed ? '<button type="button" class="pr-btn o" onclick="app.prodCodeEdit(null)">Cancel</button>' : ''}</div>
         </form>
-        <p class="pr-cap">Lot code = code + date (MMDDYYYY) + “-” + batch, e.g. BOF12012026-B036. Removing a code keeps its lots in the inventory.</p>
+        <p class="pr-cap">Lot code = code + date (DDMMYYYY) + “-” + batch, e.g. BOF01122026-B036 (1 Dec 2026). Removing a code keeps its lots in the inventory.</p>
       </div></div>
       <div class="pr-card">${this.prodHead('📋', 'Dropdown lists', 'One choice per line')}
         <div class="pr-body">${PROD_LIST_NAMES.map((n) => `<details class="pr-lot" ${n === st.listOpen ? 'open' : ''}><summary><b>${e(n)}</b><span class="pr-cap">${e(PROD_LIST_HELP[n] || '')}</span><span class="bl">${(lists[n] || []).length}</span></summary>
