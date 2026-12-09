@@ -1,6 +1,6 @@
 /**
  * FARM OPERATIONS, ACTIVITY MONITORING & KPI MANAGEMENT SYSTEM
- * Production & Services Monitoring (v5.0.1 — lot code date is DDMMYYYY)
+ * Production & Services Monitoring (v5.0.2 — lot code date DDMMYYYY; ➕ several BOF turnings at once)
  *
  *  - Only Administrators and Production Supervisors can open it (the server checks every call).
  *  - Inventory: stock on hand per item, each item opens into its lots, each lot into its movements.
@@ -563,9 +563,9 @@ Object.assign(FarmOpsApp.prototype, {
       } else {
         const checks = s.repeat && cur ? cur.checks || [] : [];
         inner = (checks.length ? `<div class="pr-scroll"><table class="pr-inv sm"><thead><tr><th>#</th><th>Date</th><th class="num">Turn</th><th class="num">°C</th><th class="num">Moist. %</th><th class="num">pH</th></tr></thead><tbody>${checks.map((c, n) => `<tr><td>${n + 1}</td><td>${e(this.prodShort(c.date))}</td><td class="num">${e(c.count)}</td><td class="num">${e(c.temperature)}</td><td class="num">${e(c.moisture)}</td><td class="num">${e(c.ph)}</td></tr>`).join('')}</tbody></table></div>` : '') +
-          `<div class="pr-fields">${fields}</div>` +
+          (s.repeat ? this.prodTurnRowsHtml(s, cur) : `<div class="pr-fields">${fields}</div>`) +
           (s.harvest ? `<div class="pr-lot-box"><small>Lot code (from harvest date)</small><b id="pr-l-lot-${s.id}">—</b><div class="how" id="pr-l-how-${s.id}"></div></div>` : '') +
-          `<button type="button" class="pr-btn ${s.repeat ? 'o' : ''}" onclick="app.prodLogSubmit('${s.id}')">${s.repeat ? `Save ${e(s.title.toLowerCase())} (batch stays open)` : s.harvest ? 'Harvest &amp; close batch' : `Submit step ${i + 1} (batch stays open)`}</button>`;
+          `<button type="button" class="pr-btn ${s.repeat ? 'o' : ''}" onclick="app.prodLogSubmit('${s.id}')">${s.repeat ? `💾 Save ${st.turn && st.turn.rows.length > 1 ? st.turn.rows.length + ' turnings' : 'turning'} (batch stays open)` : s.harvest ? 'Harvest &amp; close batch' : `Submit step ${i + 1} (batch stays open)`}</button>`;
       }
       html += `<div class="pr-stage ${state}"><h4>${multi ? `Step ${i + 1} · ` : ''}${e(s.title)}${s.repeat ? ' <small>(repeat until harvest)</small>' : ''}<span>${state === 'done' ? 'Saved' : state === 'now' ? 'Fill now' : 'Later'}</span></h4>${inner}</div>`;
     });
@@ -611,10 +611,89 @@ Object.assign(FarmOpsApp.prototype, {
     });
   },
 
+  /* ---- turning checks: several at once, ➕ adds another (v5.0.2) ---- */
+  prodTurnRowsHtml(s, cur) {
+    const st = this.prodState();
+    const e = (v) => this.esc(v);
+    if (!st.turn || st.turn.key !== cur.batchId) st.turn = { key: cur.batchId, rows: [{}] };
+    const base = (cur.checks || []).length;
+    return st.turn.rows.map((r, i) => `<div class="pr-turn"><div class="pr-turn-h"><b>🔄 Turning #${base + i + 1}</b>${st.turn.rows.length > 1 ? `<button type="button" class="pr-x" title="Remove this turning" onclick="app.prodTurnDel(${i})">✕ Remove</button>` : ''}</div>
+      <div class="pr-fields">${s.fields.map((f) => {
+        let v = r[f.k];
+        if (v === undefined && f.k === 'dateOfTurning') v = this.prodToday();
+        if (v === undefined && f.k === 'countOfTurn') v = base + i + 1;
+        return this.prodField(f, `pr-t-${i}-${f.k}`, v);
+      }).join('')}</div></div>`).join('') +
+      `<button type="button" class="pr-btn o sm pr-add" onclick="app.prodTurnAdd()" title="Add another turning">➕ Add another turning</button>`;
+  },
+  prodTurnRead() {
+    const st = this.prodState();
+    const s = st.data.forms[st.logForm].stages.find((x) => x.repeat);
+    if (!st.turn || !s) return;
+    st.turn.rows = st.turn.rows.map((r, i) => {
+      const o = {};
+      s.fields.forEach((f) => { const el = document.getElementById(`pr-t-${i}-${f.k}`); if (el) o[f.k] = el.value; });
+      return o;
+    });
+  },
+  prodTurnAdd() {
+    this.prodTurnRead();
+    const rows = this.prodState().turn.rows;
+    const last = rows[rows.length - 1] || {};
+    rows.push(last.dateOfTurning ? { dateOfTurning: last.dateOfTurning } : {});
+    this.prodRender();
+    const n = document.querySelectorAll('.pr-turn');
+    if (n.length) n[n.length - 1].scrollIntoView({ behavior: 'smooth', block: 'center' });
+  },
+  prodTurnDel(i) { this.prodTurnRead(); this.prodState().turn.rows.splice(i, 1); this.prodRender(); },
+
+  async prodTurnSubmit(form, stage) {
+    const st = this.prodState();
+    this.prodTurnRead();
+    const batch = this.prodLogBatchNo();
+    const items = [];
+    for (let i = 0; i < st.turn.rows.length; i++) {
+      const r = st.turn.rows[i], values = { batchNumber: batch };
+      for (const f of stage.fields) {
+        const v = String(r[f.k] || '').trim();
+        const el = document.getElementById(`pr-t-${i}-${f.k}`);
+        if (f.req && !v) { this.showToast(`Turning #${i + 1}: ${f.l} is required.`, 'warning'); if (el) el.focus(); return; }
+        if (f.t === 'num' && v && !(parseFloat(v) >= 0)) { this.showToast(`Turning #${i + 1}: ${f.l} must be a number.`, 'warning'); if (el) el.focus(); return; }
+        if (v) values[f.k] = f.t === 'num' ? parseFloat(v) : v;
+      }
+      items.push({ entry: { entryId: this.prodNewId('L'), kind: 'log', form: st.logForm, stage: stage.id, values }, label: `${form.code} ${batch} · turning ${values.dateOfTurning}` });
+    }
+    let queued = !navigator.onLine;
+    if (!queued) {
+      try {
+        const res = await syncService.apiCall('PROD_SUBMIT', { entries: items.map((x) => x.entry) });
+        const bad = res.results.filter((r) => !r.ok);
+        const okIds = new Set(res.results.filter((r) => r.ok).map((r) => r.entryId));
+        st.turn.rows = st.turn.rows.filter((r, i) => !okIds.has(items[i].entry.entryId));
+        if (!st.turn.rows.length) st.turn.rows = [{}];
+        if (bad.length) this.showToast(bad[0].error, 'error');
+        if (okIds.size) this.showToast(`${okIds.size} turning${okIds.size > 1 ? 's' : ''} saved. Batch ${batch} stays open.`, 'success');
+        await this.prodLoad(true);
+        this.prodRender();
+        return;
+      } catch (err) {
+        if (err.code !== 'NETWORK' && err.code !== 'OFFLINE') { this.showToast(err.message, 'error'); return; }
+        queued = true;
+      }
+    }
+    st.queue = (await db.getSetting('prod:queue', null)) || [];
+    items.forEach((x) => st.queue.push({ ...x, savedAt: new Date().toISOString() }));
+    await this.prodSaveQueue();
+    st.turn.rows = [{}];
+    this.showToast(`${items.length} turning${items.length > 1 ? 's' : ''} saved on this phone. Sent at the next sync.`, 'warning');
+    this.prodRender();
+  },
+
   async prodLogSubmit(stageId) {
     const st = this.prodState();
     const form = st.data.forms[st.logForm];
     const stage = form.stages.find((s) => s.id === stageId);
+    if (stage.repeat) return this.prodTurnSubmit(form, stage);
     const values = {};
     for (const f of stage.fields) {
       const el = document.getElementById(`pr-l-${stage.id}-${f.k}`);
@@ -880,6 +959,9 @@ Object.assign(FarmOpsApp.prototype, {
   .prod-root .pr-x { background: none; border: 0; color: var(--pred); cursor: pointer; font-size: 15px; padding: 4px 6px; font-weight: 600; }
   .prod-root .pr-x.ed { color: var(--ptx); }
   .prod-root textarea { resize: vertical; font-size: 15px; }
+  .prod-root .pr-turn { border: 1px dashed var(--pedge); border-left: 4px solid var(--pmu); border-radius: 12px; padding: 6px 10px 10px; margin-top: 10px; background: var(--pcard); }
+  .prod-root .pr-turn-h { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .prod-root .pr-add { display: block; width: 100%; border-style: dashed; }
   `;
   const st = document.createElement('style');
   st.id = 'prod-style';
