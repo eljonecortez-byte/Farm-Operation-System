@@ -8,6 +8,8 @@
  *  v4.9.0: plantation photos (images/farm-1.jpg … farm-6.jpg) — sign-in slideshow, sidebar header,
  *  dashboard welcome banner and a soft page background. Each user picks a photo (or "changes daily" / none).
  *
+ *  v5.0.0: three-colour theme “Moss & Mustard” (Moss #576238, Mustard #FFD95E, Eggshell #F0EADC).
+ *
  * Load LAST in index.html:  <script src="js/theme.js"></script>
  */
 
@@ -17,7 +19,11 @@ const THEMES = {
   sunset:  { name: '🌅 Sunset Orange',  c: ['#7c2d12', '#9a3412', '#c2410c', '#ea580c', '#f97316', '#fb923c', '#fff7ed', '#fed7aa'] },
   purple:  { name: '🍇 Royal Purple',   c: ['#3b0764', '#581c87', '#6b21a8', '#7e22ce', '#a855f7', '#c084fc', '#faf5ff', '#e9d5ff'] },
   coconut: { name: '🥥 Coconut Brown',  c: ['#451a03', '#78350f', '#92400e', '#a16207', '#ca8a04', '#eab308', '#fefce8', '#fde68a'] },
-  slate:   { name: '🪨 Slate Gray',     c: ['#0f172a', '#1e293b', '#334155', '#475569', '#64748b', '#94a3b8', '#f8fafc', '#cbd5e1'] }
+  slate:   { name: '🪨 Slate Gray',     c: ['#0f172a', '#1e293b', '#334155', '#475569', '#64748b', '#94a3b8', '#f8fafc', '#cbd5e1'] },
+  // three-colour theme (v5.0): Moss #576238 + Mustard #FFD95E + Eggshell #F0EADC
+  moss:    { name: '🫒 Moss & Mustard', c: ['#3d4527', '#576238', '#66723f', '#7a874a', '#9aa65f', '#c3cd8c', '#F0EADC', '#dcd3bd'],
+             accent: '#FFD95E', page: '#F0EADC', surface: '#fbf8f0', darkPage: '#1b1d13', darkSurface: '#25291a', darkHover: '#323823',
+             swatch: ['#576238', '#FFD95E', '#F0EADC'] }
 };
 const THEME_MODE_LABELS = [['light', '☀️ Light'], ['dark', '🌙 Dark'], ['auto', '📱 Same as phone']];
 const THEME_LS = 'farmops-theme';
@@ -100,6 +106,24 @@ const themeService = {
         --palm-light:${light}; --palm-subtle:${subtle}; --palm-border:${border}; --border-focus:${bright}; --shadow-palm:0 12px 24px -4px ${hex(primary, 0.15)}; }
       html[data-theme="${k}"][data-mode="dark"] { --palm-dark:${light}; --palm-primary:${bright}; --palm-medium:${medium}; --palm-bright:${light};
         --palm-subtle:${hex(bright, 0.14)}; --palm-border:${hex(bright, 0.4)}; --border-focus:${light}; }\n`;
+      if (t.accent) {
+        // three-colour theme: page + cards in the third colour, accent lines in the second
+        const L = `html[data-theme="${k}"]:not([data-mode="dark"])`, Dk = `html[data-theme="${k}"][data-mode="dark"]`, A = `html[data-theme="${k}"]`;
+        out += `${L} { --bg-page:${t.page}; --bg-surface:${t.surface}; --bg-hover:${border}; --border:${border}; }
+        ${L} body, ${L} #main-content { background-color:${t.page}; }
+        ${L} #sidebar, ${L} #top-bar, ${L} .card, ${L} .stat-card, ${L} .activity-hub-card, ${L} .filter-toolbar, ${L} .modal-container, ${L} #bottom-nav { background-color:${t.surface} !important; }
+        ${Dk} { --bg-page:${t.darkPage}; --bg-surface:${t.darkSurface}; --bg-hover:${t.darkHover}; --border:#3b412a; }
+        ${Dk} body { background-color:${t.darkPage}; }
+        ${Dk} #sidebar, ${Dk} #top-bar, ${Dk} .btn-outline, ${Dk} .form-control, ${Dk} .stat-card, ${Dk} .activity-hub-card, ${Dk} .filter-toolbar, ${Dk} .modal-container, ${Dk} .toast, ${Dk} #bottom-nav, ${Dk} .card { background-color:${t.darkSurface} !important; }
+        ${A} .sidebar-header, ${A} .welcome-hero { box-shadow: inset 0 -4px 0 ${t.accent}; }
+        ${A} #top-bar { border-bottom: 3px solid ${t.accent}; }
+        ${A} .nav-link.active { box-shadow: inset 4px 0 0 ${t.accent}; }
+        ${A} .bottom-nav-item.active { color:${dark}; box-shadow: inset 0 3px 0 ${t.accent}; }
+        ${Dk} .bottom-nav-item.active { color:${light}; }
+        ${A} .card-title::after { content:""; display:block; width:36px; height:3px; border-radius:2px; background:${t.accent}; margin-top:4px; }
+        ${A} .badge-ongoing { background:${t.accent}; color:#4a3a00; }
+        ${A} .form-control:focus { box-shadow: 0 0 0 3px ${hex(t.accent, 0.45)}; }\n`;
+      }
     });
     const D = 'html[data-mode="dark"]';
     const tint = (colours, bg, fg, bd) => colours.map((c) => `${D} [style*="background:${c}"], ${D} [style*="background: ${c}"], ${D} [style*="background-color:${c}"], ${D} [style*="background-color: ${c}"]`).join(', ') +
@@ -244,7 +268,7 @@ Object.assign(FarmOpsApp.prototype, {
           ${Object.entries(THEMES).map(([k, t]) => `
             <button type="button" onclick="app.themeChoose('${k}', null)" aria-pressed="${k === cur.colour}"
               style="text-align:left;border:2px solid ${k === cur.colour ? 'var(--text-main)' : 'var(--border)'};border-radius:14px;padding:10px;background:var(--bg-surface);color:var(--text-main);cursor:pointer;font:inherit;">
-              <div style="height:42px;border-radius:9px;display:flex;overflow:hidden;margin-bottom:8px;">${[t.c[0], t.c[2], t.c[4], t.c[6]].map((x) => `<i style="flex:1;--sw:${x};background:var(--sw)"></i>`).join('')}</div>
+              <div style="height:42px;border-radius:9px;display:flex;overflow:hidden;margin-bottom:8px;">${(t.swatch || [t.c[0], t.c[2], t.c[4], t.c[6]]).map((x) => `<i style="flex:1;--sw:${x};background:var(--sw)"></i>`).join('')}</div>
               <span style="font-weight:700;font-size:13px;">${e(t.name)}</span>${k === cur.colour ? '<span style="float:right;">✓</span>' : ''}
             </button>`).join('')}
         </div>
