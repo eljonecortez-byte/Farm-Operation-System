@@ -1,5 +1,5 @@
 // Service Worker for Coconut Farm Operations & KPI Management System
-const CACHE_NAME = 'farmops-kpi-v4.9.0';
+const CACHE_NAME = 'farmops-kpi-v5.0.0';
 
 const ASSETS_TO_CACHE = [
   './',
@@ -18,6 +18,7 @@ const ASSETS_TO_CACHE = [
   './js/avatar.js',
   './js/palmsum.js',
   './js/productivity.js',
+  './js/production.js',
   './js/theme.js',
   './manifest.json',
   './icons/icon.svg'
