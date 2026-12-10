@@ -6,7 +6,7 @@
  */
 
 // Must match APP_VERSION in Code.gs. Land owner edits are refused by the server when they differ.
-const FRONTEND_VERSION = '5.1.0';
+const FRONTEND_VERSION = '5.1.1';
 
 class FarmOpsApp {
   constructor() {
@@ -4600,11 +4600,12 @@ class FarmOpsApp {
     const codeLabel = (c) => (catalog.codes.get(c) ? catalog.codes.get(c).full : String(c).replace(/^N:/, ''));
     const e = (v) => this.esc(v);
 
-    const roleOrder = { Administrator: 0, 'Farm Officer': 1, Supervisor: 2, 'Field Personnel': 3, 'Production Supervisor': 4 };
+    const roleOrder = { Administrator: 0, 'Farm Officer': 1, Supervisor: 2, 'Field Personnel': 3, 'Production Supervisor': 4, 'Planting Materials Supervisor': 5, 'Planting Materials Officer': 6 };
     users.sort((a, b) => (roleOrder[a.role] - roleOrder[b.role]) || String(a.fullName).localeCompare(String(b.fullName)));
 
     const blocksLabel = (u) => {
       if (u.role === 'Production Supervisor') return '<div style="font-size:12px;">🏭 Production &amp; Services</div>';
+      if (/^Planting Materials/.test(u.role)) return '<div style="font-size:12px;">🌱 Planting Materials</div>';
       if (u.role === 'Farm Officer' && Array.isArray(u.assignedFarms) && u.assignedFarms.length) {
         return u.assignedFarms.map((k) => `<div style="font-size:12px;">🌴 ${e(this.farmLabelOfKey(k, catalog))} <span style="color:var(--text-muted);">(whole farm)</span></div>`).join('');
       }
@@ -4643,6 +4644,8 @@ class FarmOpsApp {
           <option value="Field Personnel">Field Personnel</option>
           <option value="Farm Officer">Farm Officer</option>
           <option value="Production Supervisor">Production Supervisor</option>
+          <option value="Planting Materials Supervisor">Planting Materials Supervisor</option>
+          <option value="Planting Materials Officer">Planting Materials Officer</option>
         </select>
       </div>
 
@@ -4757,7 +4760,7 @@ class FarmOpsApp {
       <div class="form-group">
         <label class="form-label required">Role</label>
         <select id="usr-role" class="form-control" onchange="app.renderUserBlockPicker()">
-          ${['Field Personnel', 'Supervisor', 'Farm Officer', 'Production Supervisor', 'Administrator'].map((r) => `<option value="${r}" ${user && user.role === r ? 'selected' : ''}>${r}</option>`).join('')}
+          ${['Field Personnel', 'Supervisor', 'Farm Officer', 'Production Supervisor', 'Planting Materials Supervisor', 'Planting Materials Officer', 'Administrator'].map((r) => `<option value="${r}" ${user && user.role === r ? 'selected' : ''}>${r}</option>`).join('')}
         </select>
       </div>
 
@@ -4850,7 +4853,7 @@ class FarmOpsApp {
     const picker = document.getElementById('usr-block-picker');
     const e = (v) => this.esc(v);
 
-    if (role === 'Administrator' || role === 'Production Supervisor') {
+    if (['Administrator', 'Production Supervisor', 'Planting Materials Supervisor', 'Planting Materials Officer'].includes(role)) {
       wrap.style.display = 'none';
       actWrap.style.display = 'none';
       return;
@@ -5071,14 +5074,14 @@ class FarmOpsApp {
       fullName: document.getElementById('usr-fullname').value.trim(),
       username: document.getElementById('usr-username').value.trim().toLowerCase(),
       role,
-      assignedFarmAndBlocks: role === 'Production Supervisor' ? [] : role === 'Administrator' ? ['ALL'] : (role === 'Farm Officer' ? [...m.farmsSel] : [...m.selected]),
+      assignedFarmAndBlocks: ['Production Supervisor', 'Planting Materials Supervisor', 'Planting Materials Officer'].includes(role) ? [] : role === 'Administrator' ? ['ALL'] : (role === 'Farm Officer' ? [...m.farmsSel] : [...m.selected]),
       assignedActivities: role === 'Administrator' || acts.includes('ALL') ? ['ALL'] : acts,
       accountStatus: m.user ? document.getElementById('usr-status').value : 'Active'
     };
 
     if (!userData.fullName || !userData.username) { this.showToast('Full Name and Username are required.', 'warning'); return; }
-    if (role !== 'Administrator' && role !== 'Production Supervisor' && !userData.assignedFarmAndBlocks.length) { this.showToast(role === 'Farm Officer' ? 'Select at least one Farm.' : 'Select at least one Farm & Block.', 'warning'); return; }
-    if (role !== 'Administrator' && role !== 'Production Supervisor' && !userData.assignedActivities.length) { this.showToast('Select at least one activity.', 'warning'); return; }
+    if (!['Administrator', 'Production Supervisor', 'Planting Materials Supervisor', 'Planting Materials Officer'].includes(role) && !userData.assignedFarmAndBlocks.length) { this.showToast(role === 'Farm Officer' ? 'Select at least one Farm.' : 'Select at least one Farm & Block.', 'warning'); return; }
+    if (!['Administrator', 'Production Supervisor', 'Planting Materials Supervisor', 'Planting Materials Officer'].includes(role) && !userData.assignedActivities.length) { this.showToast('Select at least one activity.', 'warning'); return; }
 
     if (!m.user) {
       const pw = document.getElementById('usr-password').value;
