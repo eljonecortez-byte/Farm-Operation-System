@@ -7,19 +7,24 @@
  *  A planted palm can be a mother palm later, so Trace follows the line back any number of generations.
  *
  *  Batch code = Area Code (LandOwners sheet) + "P" + mother palm number + "B" + batch no. + last 2 digits of the year.
- *  Who: Administrator, Farm Officer, Supervisor, Production Supervisor (Setup: Administrator).
+ *  Who (v5.1.1): Administrator, Planting Materials Supervisor, Planting Materials Officer.
+ *  Setup (batch numbering): Administrator and Planting Materials Supervisor.
+ *  Planting Materials staff see only this module (+ Sync, Settings, Profile).
  *  Colours: Butter Cream 60 %, Forest Green #1E3B2F 30 %, Mustard 10 %.
  *
  * Load after production.js and before theme.js in index.html.
  */
 
 const PM_TABS = [['dash', '📊', 'Dashboard'], ['rec', '📥', 'Nursery Receiving'], ['nur', '🌱', 'Nursery'], ['pla', '🌴', 'Planting'], ['tra', '🔎', 'Trace'], ['set', '⚙️', 'Setup']];
-const PM_ROLES_UI = ['Administrator', 'Farm Officer', 'Supervisor', 'Production Supervisor'];
+const PM_ROLES_UI = ['Administrator', 'Planting Materials Supervisor', 'Planting Materials Officer'];
 const PM_MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 Object.assign(FarmOpsApp.prototype, {
 
   pmAllowed() { const u = auth.getCurrentUser(); return !!u && PM_ROLES_UI.includes(u.role); },
+  /** Planting Materials Supervisor / Officer: only this module. */
+  pmOnly() { const u = auth.getCurrentUser(); return !!u && /^Planting Materials /.test(u.role); },
+  pmCanSetup() { const u = auth.getCurrentUser(); return !!u && ['Administrator', 'Planting Materials Supervisor'].includes(u.role); },
   pmState() {
     if (!this._pm) this._pm = { tab: 'dash', open: new Set(), month: 'All', farm: 'All', q: '', recSel: new Set() };
     return this._pm;
@@ -217,7 +222,7 @@ Object.assign(FarmOpsApp.prototype, {
   pmRecHtml() {
     const st = this.pmState(), d = st.data, e = (v) => this.esc(v), f = (n) => this.prodFmt(n);
     const cfg = d.settings || {};
-    if (!cfg.startYm) return `<div class="pr-card">${this.prodHead('📥', 'Nursery Receiving', 'Batch numbering not started')}<div class="pr-body"><p>Batch codes are made only after the Administrator sets the <b>start month and start batch number</b> in <a href="#" onclick="app.navigateTo('planting:set');return false;">⚙️ Setup</a>.</p></div></div>`;
+    if (!cfg.startYm) return `<div class="pr-card">${this.prodHead('📥', 'Nursery Receiving', 'Batch numbering not started')}<div class="pr-body"><p>Batch codes are made only after the Administrator or the Planting Materials Supervisor sets the <b>start month and start batch number</b> in <a href="#" onclick="app.navigateTo('planting:set');return false;">⚙️ Setup</a>.</p></div></div>`;
     const { groups, noArea, early } = this.pmPending();
     const exist = new Map(this.pmBatches().map((b) => [b.code, b]));
     const list = groups.map((g) => {
@@ -448,10 +453,10 @@ Object.assign(FarmOpsApp.prototype, {
   /* ---------------- setup ---------------- */
 
   pmSetHtml() {
-    const st = this.pmState(), d = st.data, cfg = d.settings || {}, e = (v) => this.esc(v), admin = auth.isAdmin();
+    const st = this.pmState(), d = st.data, cfg = d.settings || {}, e = (v) => this.esc(v), admin = this.pmCanSetup();
     const ym = cfg.startYm || this.prodToday().slice(0, 7);
     const los = (d.landOwners || []).slice().sort((a, b) => (a.areaCode ? 1 : 0) - (b.areaCode ? 1 : 0) || a.name.localeCompare(b.name));
-    return `<div class="pr-grid2"><div class="pr-card">${this.prodHead('⚙️', 'Batch numbering', admin ? 'You choose where it starts; later months follow by themselves' : 'Set by the Administrator')}
+    return `<div class="pr-grid2"><div class="pr-card">${this.prodHead('⚙️', 'Batch numbering', admin ? 'You choose where it starts; later months follow by themselves' : 'Set by the Administrator or the Planting Materials Supervisor')}
       <div class="pr-body">${cfg.startYm ? '' : '<p class="pr-found bad" style="margin-top:0">Not started yet: no batch codes are made until this is saved.</p>'}
         <div class="pr-fields"><label>Start month<input type="month" id="pm-s-ym" value="${e(ym)}" ${admin ? '' : 'disabled'} oninput="app.pmSetPreview()"></label>
         <label>Start batch number<input id="pm-s-no" inputmode="numeric" value="${cfg.startNo || 1}" ${admin ? '' : 'disabled'} oninput="app.pmSetPreview()"></label>
@@ -535,7 +540,15 @@ Object.assign(FarmOpsApp.prototype, {
     const res = origNav.apply(this, args);
     try {
       const side = document.getElementById('sidebar-nav-links');
-      if (side && this.pmAllowed()) {
+      if (side && this.pmOnly()) {
+        // Planting Materials staff: only this module + Sync / Settings / Profile
+        const keep = [...side.querySelectorAll('.nav-link')].filter((n) => /'(sync|settings|profile)'/.test(n.getAttribute('onclick') || ''));
+        side.innerHTML = this.pmNavHtml() + '<div class="nav-section-title">System</div>';
+        keep.forEach((n) => side.appendChild(n));
+        const bottom = document.getElementById('bottom-nav-links');
+        const v = String(this.currentView || ''), tab = v.startsWith('planting') ? (v.split(':')[1] || 'dash') : '';
+        if (bottom) bottom.innerHTML = PM_TABS.filter((t) => t[0] !== 'set').map(([k, ic, l]) => `<div class="bottom-nav-item ${tab === k ? 'active' : ''}" onclick="app.navigateTo('planting:${k}')"><span style="font-size:18px;line-height:20px;">${ic}</span><span>${this.esc(l.split(' ').pop())}</span></div>`).join('');
+      } else if (side && this.pmAllowed()) {
         const titles = [...side.querySelectorAll('.nav-section-title')];
         const at = titles.find((t) => /Production/.test(t.textContent)) || titles.find((t) => /KPI/.test(t.textContent)) || titles.find((t) => /System/.test(t.textContent));
         if (at) at.insertAdjacentHTML('beforebegin', this.pmNavHtml()); else side.insertAdjacentHTML('beforeend', this.pmNavHtml());
@@ -546,13 +559,14 @@ Object.assign(FarmOpsApp.prototype, {
 
   const origGo = FarmOpsApp.prototype.navigateTo;
   FarmOpsApp.prototype.navigateTo = async function (viewName, ...rest) {
-    const v = String(viewName || '');
+    let v = String(viewName || '');
+    if (this.pmOnly() && !v.startsWith('planting') && !['profile', 'settings', 'sync'].includes(v)) v = 'planting:dash';
     if (!v.startsWith('planting')) {
       const res = await origGo.call(this, viewName, ...rest);
       if (v === 'seednut-collection') { try { await this.pmEnhanceSeednutForm(); } catch (err) { console.warn('[Planting] seednut form', err); } }
       return res;
     }
-    if (!this.pmAllowed()) { this.showToast('Planting Materials is not available for your role.', 'warning'); return origGo.call(this, 'dashboard'); }
+    if (!this.pmAllowed()) { this.showToast('Planting Materials is only for the Administrator and Planting Materials staff.', 'warning'); return origGo.call(this, 'dashboard'); }
     const tab = v.split(':')[1] || this.pmState().tab || 'dash';
     this.currentView = 'planting:' + tab;
     this.closeSidebar();
