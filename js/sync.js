@@ -389,6 +389,15 @@ class SyncService {
       if (localId && localId !== r.reportId) await db.delete('reports', localId);
     }
 
+    // v5.6 Reset census: the server lists every replaced Palm Category report (any date), so old copies on this phone follow
+    if (Array.isArray(result.censusReplaced)) {
+      const rep = new Set(result.censusReplaced.map(String));
+      toSave.forEach((r) => { if (r.activityType === 'Palm Category Activity') r.censusStatus = rep.has(String(r.reportId)) ? 'Replaced' : (r.censusStatus === 'Replaced' ? '' : r.censusStatus || ''); });
+      const saving = new Set(toSave.map((r) => r.reportId));
+      const fix = (await db.getAll('reports')).filter((r) => r.activityType === 'Palm Category Activity' && !saving.has(r.reportId) && ((r.censusStatus === 'Replaced') !== rep.has(String(r.reportId))))
+        .map((r) => ({ ...r, censusStatus: rep.has(String(r.reportId)) ? 'Replaced' : '' }));
+      if (fix.length) await db.putBatch('reports', fix);
+    }
     await db.putBatch('reports', toSave);
     await db.setSetting('lastReportsPull', new Date().toISOString());
     return { success: true, count: toSave.length, message: `Downloaded ${toSave.length} report(s) for your Farm & Blocks.` };
