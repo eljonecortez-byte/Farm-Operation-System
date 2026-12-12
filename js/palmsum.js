@@ -1,6 +1,6 @@
 /**
  * FARM OPERATIONS, ACTIVITY MONITORING & KPI MANAGEMENT SYSTEM
- * Palm Category Summary (v4.7.0)
+ * Palm Category Summary (v4.7.0; v5.6.0 🔄 Reset census for the Administrator)
  *
  *  Land owner on the left • palm categories across the top • Overall Total on the right.
  *  - Source: Palm Category Activity reports (census) on this device (downloaded with Sync).
@@ -28,6 +28,18 @@ Object.assign(FarmOpsApp.prototype, {
     if (document.getElementById('ps-style')) return;
     document.head.insertAdjacentHTML('beforeend', `<style id="ps-style">
       .ps-tw { overflow:auto; max-height:70vh; padding:0; }
+      .ps-reset { border:1px solid #b0372b; color:#b0372b; background:transparent; border-radius:8px; padding:2px 8px; font:inherit; font-size:11.5px; font-weight:700; cursor:pointer; margin-left:6px; white-space:nowrap; }
+      html[data-mode="dark"] .ps-reset { border-color:#ff8a7a; color:#ff8a7a; }
+      .ps-restore { border:1px solid currentColor; background:transparent; color:inherit; border-radius:8px; padding:1px 8px; font:inherit; font-size:11.5px; font-weight:700; cursor:pointer; margin-left:6px; }
+      .ps-hist { border:1px dashed var(--border-color, #d6cfa8); border-radius:10px; padding:6px 9px; margin-top:6px; font-size:12px; white-space:normal; max-width:520px; font-weight:400; }
+      .ps-card-blocks > div { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:6px; border-top:1px dashed var(--border-color, #ddd); padding:6px 0; font-size:13px; }
+      .ps-card-blocks .ps-hist { flex-basis:100%; }
+      .ps-opt { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; } .ps-opt label { flex:1 1 13em; display:flex; gap:8px; align-items:flex-start; border:1px solid var(--pedge, #ddd); border-radius:12px; padding:8px 10px; font-weight:600; font-size:14px; cursor:pointer; margin:0; }
+      .ps-opt label:has(input:checked) { border-color:var(--pm, #1E3B2F); box-shadow:inset 0 0 0 1px var(--pm, #1E3B2F); } .ps-opt input { width:auto; margin:3px 0 0; } .ps-opt small { display:block; font-weight:400; opacity:.75; }
+      .ps-rl td { white-space:nowrap; } .ps-rl input { width:auto; margin:0; }
+      .ps-ba { display:grid; grid-template-columns:1fr auto 1fr; gap:8px; align-items:center; margin-top:10px; text-align:center; } .ps-ba div { background:var(--ptint, #eee); border-radius:12px; padding:8px; } .ps-ba b { display:block; font-size:20px; } .ps-ba small { opacity:.75; }
+      .ps-ok { display:flex; gap:8px; align-items:flex-start; font-weight:600; font-size:13.5px; margin-top:10px; } .ps-ok input { width:auto; margin:3px 0 0; }
+      #form-modal-submit-btn.ps-danger { background:#b0372b !important; border-color:#b0372b !important; color:#fff !important; } #form-modal-submit-btn:disabled { opacity:.45; cursor:not-allowed; }
       .ps-table { border-collapse:separate; border-spacing:0; width:100%; font-size:13px; min-width:1060px; }
       .ps-table th, .ps-table td { padding:9px 8px; border-bottom:1px solid var(--border); text-align:right; white-space:nowrap; }
       .ps-table thead th { white-space:normal; line-height:1.25; }
@@ -66,18 +78,27 @@ Object.assign(FarmOpsApp.prototype, {
     const blocks = (await db.getAll('farmsAndBlocks')).filter((b) => (b.status || 'Active') !== 'Deactivated');
     const byRec = new Map(blocks.filter((b) => b.recordId).map((b) => [String(b.recordId), b]));
     const byKey = new Map(blocks.map((b) => [AuthService.key(b.landOwnerName, b.parcelNumber, b.farmBlockName), b]));
-    const reports = auth.filterAuthorizedRecords(await db.getAll('reports'))
+    const allCensus = auth.filterAuthorizedRecords(await db.getAll('reports'))
       .filter((r) => r.activityType === 'Palm Category Activity' && r.syncStatus !== 'REJECTED');
+    // v5.6: reports marked "Replaced" by a Reset census are not counted (kept for history / Restore)
+    const reports = allCensus.filter((r) => r.censusStatus !== 'Replaced');
+    const replaced = allCensus.filter((r) => r.censusStatus === 'Replaced');
     const stamp = (r) => `${r.date || ''}|${r.timestamp || r.createdTimestamp || r.serverTimestamp || ''}`;
     const num = (v) => { const n = parseFloat(v); return isNaN(n) ? 0 : n; };
     const defHours = this.pdDefaultHours ? await this.pdDefaultHours() : 8;
-    const shares = this.pdCensusShares ? this.pdCensusShares(reports, defHours) : null;   // one day's hours counted once
+    const shares = this.pdCensusShares ? this.pdCensusShares(allCensus, defHours) : null;   // one day's hours counted once
 
+    const where = (r) => {
+      const blk = (r.recordId && byRec.get(String(r.recordId))) || byKey.get(AuthService.key(r.landOwnersName, r.parcelNumber, r.farmBlock)) || null;
+      return { blk, rowKey: blk ? 'B:' + blk.blockId : 'R:' + AuthService.key(r.landOwnersName, r.parcelNumber, r.farmBlock) };
+    };
+    const liveBy = new Map(), repBy = new Map();
+    const addTo = (m, k, r) => { if (!m.has(k)) m.set(k, []); m.get(k).push(r); };
     // latest census per row (+ palm range)
     const latest = new Map();
     reports.forEach((r) => {
-      const blk = (r.recordId && byRec.get(String(r.recordId))) || byKey.get(AuthService.key(r.landOwnersName, r.parcelNumber, r.farmBlock)) || null;
-      const rowKey = blk ? 'B:' + blk.blockId : 'R:' + AuthService.key(r.landOwnersName, r.parcelNumber, r.farmBlock);
+      const { blk, rowKey } = where(r);
+      addTo(liveBy, rowKey, r);
       const k = f.mode === 'latest' ? rowKey + '|' + String(r.palmNumber || '').trim().toLowerCase() : r.reportId;
       const old = latest.get(k);
       if (!old || stamp(r) > stamp(old.r)) latest.set(k, { r, blk, rowKey });
@@ -85,7 +106,7 @@ Object.assign(FarmOpsApp.prototype, {
 
     // rows (parcel / Farm & Block)
     const rows = new Map();
-    latest.forEach(({ r, blk, rowKey }) => {
+    const mkRow = (r, blk, rowKey) => {
       if (!rows.has(rowKey)) {
         const info = blk ? this.farmBlockInfo(blk) : this.farmBlockInfo({ farmBlockName: r.farmBlock });
         rows.set(rowKey, {
@@ -93,16 +114,23 @@ Object.assign(FarmOpsApp.prototype, {
           ownerName: blk ? blk.landOwnerName : r.landOwnersName, claif: (blk && blk.landOwnerNo) || r.landOwnerNo || '',
           parcel: blk ? blk.parcelNumber : r.parcelNumber, farmBlock: blk ? blk.farmBlockName : r.farmBlock,
           category: blk ? this.entryCategory(blk) : '', registered: blk ? (parseInt(blk.palmCount, 10) || 0) : 0,
-          v: Object.fromEntries(PS_CATS.map((c) => [c.key, 0])), problem: 0, last: '', censuses: 0, wh: 0
+          v: Object.fromEntries(PS_CATS.map((c) => [c.key, 0])), problem: 0, last: '', censuses: 0, wh: 0, rowKey
         });
       }
-      const row = rows.get(rowKey);
+      return rows.get(rowKey);
+    };
+    latest.forEach(({ r, blk, rowKey }) => {
+      const row = mkRow(r, blk, rowKey);
       PS_CATS.forEach((c) => { row.v[c.key] += num(r[c.key]); });
       row.problem += num(r.problemPalms);
       row.wh += shares ? (shares.get(r.reportId) || 0) : (num(r.manpowerCount) || num(r.manpower) || 1) * (num(r.hoursWorked) || defHours);   // this census' share of the day
       row.censuses++;
       if (String(r.date || '') >= row.last) { row.last = String(r.date || ''); row.lastUser = r.userId; }
     });
+
+    // blocks whose census was reset: shown as "No census yet" with the replaced reports
+    replaced.forEach((r) => { const { blk, rowKey } = where(r); addTo(repBy, rowKey, r); if (f.mode === 'latest') mkRow(r, blk, rowKey); });
+    rows.forEach((row, k) => { row.live = liveBy.get(k) || []; row.replaced = (repBy.get(k) || []).sort((a, b) => String(a.date).localeCompare(String(b.date))); });
 
     // filters
     const q = (f.q || '').trim().toLowerCase();
@@ -119,7 +147,7 @@ Object.assign(FarmOpsApp.prototype, {
       o.problem += row.problem;
       o.wh += row.wh;
       row.total = PS_CATS.reduce((s, c) => s + row.v[c.key], 0);
-      if (row.registered > 0) { o.registered += row.registered; o.regRows++; o.diff += row.total - row.registered; }
+      if (row.registered > 0 && row.censuses) { o.registered += row.registered; o.regRows++; o.diff += row.total - row.registered; }
       if (row.last > o.last) o.last = row.last;
     });
     let ownerList = [...owners.values()].filter((o) => !q || `${o.name} ${o.claif}`.toLowerCase().includes(q));
@@ -134,7 +162,7 @@ Object.assign(FarmOpsApp.prototype, {
       .sort((a, b) => a[1].localeCompare(b[1], undefined, { numeric: true }));
     const noPalmCount = ownerList.reduce((s, o) => s + o.rows.filter((r) => !(r.registered > 0)).length, 0);
     const inScope = auth.getAuthorizedBlocks().filter((b) => (b.status || 'Active') !== 'Deactivated');
-    const censused = new Set([...rows.values()].filter((r) => r.blk).map((r) => r.blk.blockId));
+    const censused = new Set([...rows.values()].filter((r) => r.blk && r.censuses).map((r) => r.blk.blockId));
     const noCensus = inScope.filter((b) => !censused.has(b.blockId)).length;
     // census days (one supervisor, one date) for ✏️ Edit hours
     const days = new Map();
@@ -224,6 +252,8 @@ Object.assign(FarmOpsApp.prototype, {
       return `<td class="ps-prod">${x.wh ? Math.round(x.wh * 10) / 10 : '—'}</td><td class="ps-prod">${rate ? (rate >= 10 ? rate.toFixed(0) : rate.toFixed(1)) : '—'}</td><td class="ps-prod"><strong>${rate ? (60 / rate < 1 ? Math.round(3600 / rate) + ' sec' : (60 / rate).toFixed(1) + ' min') : '—'}</strong></td>`; };
     const regCols = (reg, dv, star) => (f.showReg ? `<td class="ps-reg">${reg > 0 ? reg.toLocaleString() + (star ? '*' : '') : '<span class="ps-zero">—</span>'}</td><td>${diff(null, reg, dv)}</td>` : '');
     const short = (s) => (s ? new Date(s + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—');
+    const admin = auth.isAdmin();
+    this._psRows = [];
 
     body.innerHTML = `
       <div class="card ps-tw"><table class="ps-table">
@@ -233,12 +263,12 @@ Object.assign(FarmOpsApp.prototype, {
         <tbody>${d.owners.map((o) => {
           const open = f.open.has(o.key);
           return `<tr class="ps-lo ${open ? 'open' : ''}" onclick="app.psToggle('${e(o.key)}')">
-              <td class="ps-name"><span class="ps-chev">▶</span><strong>${e(o.name)}</strong> <span class="ps-sub">${e(o.claif)} &bull; ${o.rows.length} parcel(s)</span>${mix(o)}</td>
+              <td class="ps-name"><span class="ps-chev">▶</span><strong>${e(o.name)}</strong> <span class="ps-sub">${e(o.claif)} &bull; ${o.rows.length} parcel(s)</span>${admin && o.rows.filter((x) => x.live.length).length > 1 ? ` <button type="button" class="ps-reset" title="Start the census of all blocks of this land owner again" onclick="event.stopPropagation(); app.psResetOpen(${this.psRowIdx(o.rows[0])}, true)">🔄 Reset all</button>` : ''}${mix(o)}</td>
               ${PS_CATS.map((c) => `<td>${n(o.v[c.key])}</td>`).join('')}
               <td class="ps-prob">${n(o.problem)}</td>${regCols(o.registered, o.diff, o.regRows && o.regRows < o.rows.length)}${prodCols(o)}
               <td class="ps-total">${o.total.toLocaleString()}</td></tr>` +
             (open ? o.rows.map((r) => `<tr class="ps-row">
-              <td class="ps-name">${e(r.parcel)} &bull; ${e(r.info.full.replace(/^Farm 0+(\d)/, 'Farm $1'))} <span class="ps-sub">census ${short(r.last)}${r.censuses > 1 ? ` &bull; ${r.censuses} ranges/reports` : ''}</span>${auth.isAdmin() && r.lastUser ? ` <button type="button" class="btn btn-outline" style="padding:2px 8px;font-size:11.5px;" title="Edit the hours of this census day" onclick="event.stopPropagation(); app.psEditHours('${e(r.lastUser)}', '${e(r.last)}')">✏️ hours</button>` : ''}</td>
+              <td class="ps-name">${e(r.parcel)} &bull; ${e(r.info.full.replace(/^Farm 0+(\d)/, 'Farm $1'))} <span class="ps-sub">${r.censuses ? `census ${short(r.last)}${r.censuses > 1 ? ` &bull; ${r.censuses} ranges/reports` : ''}` : '<strong>No census yet</strong> &bull; count from palm 1'}</span>${admin && r.live.length ? ` <button type="button" class="ps-reset" title="Start this block's census again from zero" onclick="event.stopPropagation(); app.psResetOpen(${this.psRowIdx(r)}, false)">🔄 Reset</button>` : ''}${this.psHistHtml(r)}${auth.isAdmin() && r.lastUser ? ` <button type="button" class="btn btn-outline" style="padding:2px 8px;font-size:11.5px;" title="Edit the hours of this census day" onclick="event.stopPropagation(); app.psEditHours('${e(r.lastUser)}', '${e(r.last)}')">✏️ hours</button>` : ''}</td>
               ${PS_CATS.map((c) => `<td>${n(r.v[c.key])}</td>`).join('')}
               <td class="ps-prob">${n(r.problem)}</td>${regCols(r.registered, r.total - r.registered, false)}${prodCols(r)}
               <td class="ps-total">${r.total.toLocaleString()}</td></tr>`).join('') : '');
@@ -255,6 +285,7 @@ Object.assign(FarmOpsApp.prototype, {
           </div>
           ${mix(o, '100%')}
           <div class="ps-card-grid">${PS_CATS.map((c) => `<div>${e(c.label)}<b>${o.v[c.key].toLocaleString()}</b></div>`).join('')}</div>
+          ${admin || o.rows.some((x) => x.replaced.length) ? `<div class="ps-card-blocks">${o.rows.map((r) => `<div><span>${e(r.parcel)} &bull; ${e(r.info.full.replace(/^Farm 0+(\d)/, 'Farm $1'))} <span class="ps-sub">${r.censuses ? r.total.toLocaleString() + ' palms' : 'No census yet'}</span></span>${admin && r.live.length ? `<button type="button" class="ps-reset" onclick="app.psResetOpen(${this.psRowIdx(r)}, false)">🔄 Reset</button>` : ''}${this.psHistHtml(r)}</div>`).join('')}</div>` : ''}
           <div class="ps-sub" style="margin-top:6px;">${o.wh ? `⏱️ <strong>${(60 / (o.total / o.wh)).toFixed(1)} min / palm</strong> &bull; ${Math.round(o.wh)} worker-hrs<br>` : ''}<span style="color:#b91c1c;">⚠️ Problem: ${o.problem.toLocaleString()}</span>${f.showReg && o.registered ? ` &bull; Registered ${o.registered.toLocaleString()} (${o.diff > 0 ? '+' : ''}${o.diff.toLocaleString()})` : ''}</div>
         </div>`).join('')}
         <div class="ps-card"><strong>TOTAL</strong> &bull; ${gt.toLocaleString()} palms &bull; <span style="color:#b91c1c;">⚠️ ${gp.toLocaleString()}</span></div>
@@ -349,6 +380,91 @@ Object.assign(FarmOpsApp.prototype, {
     this.openModal('form-modal');
   },
 
+  psRowIdx(r) { const i = this._psRows.indexOf(r); if (i >= 0) return i; this._psRows.push(r); return this._psRows.length - 1; },
+  psHistHtml(r) {
+    if (!r.replaced || !r.replaced.length) return '';
+    const e = (v) => this.esc(v), x = r.replaced[r.replaced.length - 1];
+    const sum = (q) => PS_CATS.reduce((s, c) => s + (parseFloat(q[c.key]) || 0), 0);
+    return `<div class="ps-hist">${r.replaced.length} replaced report${r.replaced.length > 1 ? 's' : ''}${x.replacedOn ? ` &bull; reset ${e(this.prodShort ? this.prodShort(x.replacedOn) : x.replacedOn)}` : ''}${x.replacedBy ? ' by ' + e(x.replacedBy) : ''}${x.resetReason ? ` &bull; “${e(x.resetReason)}”` : ''}
+      ${auth.isAdmin() ? `<button type="button" class="ps-restore" onclick="event.stopPropagation(); app.psRestore(${this.psRowIdx(r)})">↩ Restore</button>` : ''}
+      <div class="ps-sub">${r.replaced.map((q) => `${e(q.date)} &bull; ${e(q.palmNumber || 'whole block')} &bull; ${sum(q).toLocaleString()} palms &bull; ${e(q.employeeName || '')}`).join('<br>')}</div></div>`;
+  },
+  /** Administrator: start the census of one block (or every block of the land owner) again from zero. */
+  psResetOpen(idx, allBlocks) {
+    const row = this._psRows[idx];
+    if (!row) return;
+    const d = this._psData, e = (v) => this.esc(v);
+    const owner = d.owners.find((o) => o.rows.includes(row));
+    const sum = (q) => PS_CATS.reduce((s, c) => s + (parseFloat(q[c.key]) || 0), 0);
+    this._psReset = { idx, all: !!allBlocks, owner };
+    const blocks = (allBlocks ? owner.rows : [row]).filter((x) => x.live.length);
+    const reps = blocks.flatMap((b) => b.live.map((q) => ({ q, b }))).sort((a, b) => String(a.q.date).localeCompare(String(b.q.date)));
+    const pending = reps.filter((x) => x.q.syncStatus && x.q.syncStatus !== 'SENT' && !x.q.fromServer).length;
+    const before = blocks.reduce((s, b) => s + b.total, 0);
+    const blkName = (b) => `${e(b.parcel)} &bull; ${e(b.info.full.replace(/^Farm 0+(\d)/, 'Farm $1'))}`;
+    this.pmModal(`🔄 Reset census · ${owner.name}`, `
+      <p class="pr-cap" style="margin-top:0">${allBlocks ? `All ${blocks.length} counted blocks of ${e(owner.name)}` : blkName(row)}. The ticked reports stop counting on every phone. They are <b>not deleted</b> and can be restored.</p>
+      <div class="ps-opt"><label><input type="radio" name="ps-sc" ${allBlocks ? '' : 'checked'} onchange="app.psResetOpen(${idx}, false)"> This block only</label>
+        <label><input type="radio" name="ps-sc" ${allBlocks ? 'checked' : ''} ${owner.rows.filter((x) => x.live.length).length > 1 ? '' : 'disabled'} onchange="app.psResetOpen(${idx}, true)"> All blocks of ${e(owner.name)}</label></div>
+      <div class="ps-opt"><label><input type="radio" name="ps-wh" value="all" checked onchange="app.psResetPv()"> All census reports <small>start completely from zero</small></label>
+        <label><input type="radio" name="ps-wh" value="upto" onchange="app.psResetPv()"> Only up to a date <small>keep a recount already started</small></label></div>
+      <div id="ps-upto" class="pr-fields" style="display:none"><label>Replace reports dated on or before<input type="date" id="ps-ud" value="${this.prodToday ? this.prodToday() : ''}" onchange="app.psResetPv()"></label></div>
+      <div class="pr-scroll" style="max-height:260px;overflow:auto;margin-top:8px"><table class="pr-inv ps-rl"><thead><tr><th></th><th>Date</th><th>Block</th><th>Range</th><th>Counted by</th><th class="num">Palms</th></tr></thead><tbody>
+      ${reps.map(({ q, b }) => `<tr data-d="${e(q.date)}"><td><input type="checkbox" class="ps-rc" value="${e(q.reportId)}" data-p="${sum(q)}" checked onchange="app.psResetPv()"></td><td>${e(q.date)}</td><td>${blkName(b)}</td><td>${e(q.palmNumber || 'whole block')}</td><td>${e(q.employeeName || '')}</td><td class="num">${sum(q).toLocaleString()}</td></tr>`).join('')}</tbody></table></div>
+      <div class="ps-ba"><div><b>${before.toLocaleString()}</b><small>palms counted now</small></div><span>→</span><div><b id="ps-af">0</b><small>after reset</small></div></div>
+      ${pending ? `<p class="pr-cap" style="color:var(--pred)">${pending} of these reports are not sent yet from this phone. Sync first, then reset.</p>` : ''}
+      <div class="pr-fields"><label class="full">Reason *<select id="ps-rs" onchange="app.psResetPv()"><option value="">— choose —</option><option>Census not finished – count again</option><option>Wrong count / wrong block</option><option>Block replanted or cleared</option><option>Palm numbering changed</option><option>Other</option></select></label></div>
+      <label class="ps-ok"><input type="checkbox" id="ps-ok" onchange="app.psResetPv()"> I understand: these reports stop counting on all phones. They are not deleted and can be restored.</label>`,
+    '🔄 Reset census', () => this.psResetSave());
+    this._psReset.before = before;
+    this.psResetPv();
+  },
+  psResetPv() {
+    const upto = (document.querySelector('input[name=ps-wh]:checked') || {}).value === 'upto';
+    const box = document.getElementById('ps-upto'); if (box) box.style.display = upto ? '' : 'none';
+    const ud = (document.getElementById('ps-ud') || {}).value || '';
+    document.querySelectorAll('.ps-rl tbody tr').forEach((tr) => { const c = tr.querySelector('.ps-rc'); if (upto) c.checked = !!ud && tr.dataset.d <= ud; c.disabled = upto; });
+    const sel = [...document.querySelectorAll('.ps-rc:checked')];
+    const af = document.getElementById('ps-af');
+    // after = palms counted now minus the replaced reports (latest-per-range: an older report may show again, the summary recomputes after saving)
+    if (af) af.textContent = Math.max(0, (this._psReset.before || 0) - sel.reduce((s, c) => s + (+c.dataset.p || 0), 0)).toLocaleString();
+    const btn = document.getElementById('form-modal-submit-btn');
+    const ok = sel.length && (document.getElementById('ps-rs') || {}).value && (document.getElementById('ps-ok') || {}).checked;
+    if (btn) { btn.disabled = !ok; btn.textContent = `🔄 Reset census (${sel.length} report${sel.length === 1 ? '' : 's'})`; btn.classList.add('ps-danger'); }
+  },
+  async psResetSave() {
+    const ids = [...document.querySelectorAll('.ps-rc:checked')].map((c) => c.value);
+    const reason = (document.getElementById('ps-rs') || {}).value;
+    if (!ids.length || !reason || !(document.getElementById('ps-ok') || {}).checked) return;
+    if (!navigator.onLine) { this.showToast('Reset needs internet, so every phone gets the same census.', 'warning'); return; }
+    const btn = document.getElementById('form-modal-submit-btn'); btn.disabled = true;
+    try {
+      const res = await syncService.apiCall('PS_RESET', { reportIds: ids, reason });
+      await this.psApplyStatus(ids, { censusStatus: 'Replaced', replacedOn: res.date, replacedBy: res.by, resetReason: reason });
+      this.closeModal('form-modal');
+      this.showToast(res.message, 'success');
+      await this.psRender();
+    } catch (err) { this.showToast(err.message, 'error'); btn.disabled = false; }
+  },
+  async psRestore(idx) {
+    const row = this._psRows[idx];
+    if (!row || !row.replaced.length) return;
+    if (!confirm(`Restore ${row.replaced.length} replaced census report(s) of ${row.parcel} • ${row.farmBlock}? They will count again.`)) return;
+    if (!navigator.onLine) { this.showToast('Restore needs internet.', 'warning'); return; }
+    const ids = row.replaced.map((q) => q.reportId);
+    try {
+      const res = await syncService.apiCall('PS_RESET', { reportIds: ids, restore: true });
+      await this.psApplyStatus(ids, { censusStatus: '', replacedOn: '', replacedBy: '', resetReason: '' });
+      this.showToast(res.message, 'success');
+      await this.psRender();
+    } catch (err) { this.showToast(err.message, 'error'); }
+  },
+  async psApplyStatus(ids, ch) {
+    const want = new Set(ids.map(String));
+    const recs = (await db.getAll('reports')).filter((r) => want.has(String(r.reportId))).map((r) => ({ ...r, ...ch }));
+    if (recs.length) await db.putBatch('reports', recs);
+  },
+
   psToggle(key) {
     if (this._ps.open.has(key)) this._ps.open.delete(key); else this._ps.open.add(key);
     this.psRender();
@@ -399,5 +515,14 @@ Object.assign(FarmOpsApp.prototype, {
     const res = await orig.apply(this, args);
     try { this.psAddFormButton(); } catch (err) { console.warn('[PalmSummary]', err); }
     return res;
+  };
+})();
+
+/* v5.6: the shared form modal goes back to normal after a Reset census dialog */
+(function () {
+  const oc = FarmOpsApp.prototype.closeModal;
+  FarmOpsApp.prototype.closeModal = function (id) {
+    if (id === 'form-modal') { const b = document.getElementById('form-modal-submit-btn'); if (b) { b.classList.remove('ps-danger'); b.disabled = false; } }
+    return oc.apply(this, arguments);
   };
 })();
