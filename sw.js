@@ -1,5 +1,5 @@
 // Service Worker for Coconut Farm Operations & KPI Management System
-const CACHE_NAME = 'farmops-kpi-v5.4.1';
+const CACHE_NAME = 'farmops-kpi-v5.5.0';
 
 const ASSETS_TO_CACHE = [
   './',
@@ -22,6 +22,7 @@ const ASSETS_TO_CACHE = [
   './js/planting.js',
   './js/again.js',
   './js/travel.js',
+  './js/route.js',
   './js/messages.js',
   './js/theme.js',
   './manifest.json',
@@ -92,6 +93,9 @@ self.addEventListener('fetch', (event) => {
     );
     return;
   }
+
+  // other sites (map tiles, map library) go straight to the network, not into the app cache
+  if (requestUrl.origin !== self.location.origin) return;
 
   // Local app files: NETWORK FIRST (always the newest version when online), cache when offline
   if (event.request.method !== 'GET') return;
