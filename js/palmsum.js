@@ -263,7 +263,7 @@ Object.assign(FarmOpsApp.prototype, {
         <tbody>${d.owners.map((o) => {
           const open = f.open.has(o.key);
           return `<tr class="ps-lo ${open ? 'open' : ''}" onclick="app.psToggle('${e(o.key)}')">
-              <td class="ps-name"><span class="ps-chev">▶</span><strong>${e(o.name)}</strong> <span class="ps-sub">${e(o.claif)} &bull; ${o.rows.length} parcel(s)</span>${admin && o.rows.filter((x) => x.live.length).length > 1 ? ` <button type="button" class="ps-reset" title="Start the census of all blocks of this land owner again" onclick="event.stopPropagation(); app.psResetOpen(${this.psRowIdx(o.rows[0])}, true)">🔄 Reset all</button>` : ''}${mix(o)}</td>
+              <td class="ps-name"><span class="ps-chev">▶</span><strong>${e(o.name)}</strong> <span class="ps-sub">${e(o.claif)} &bull; ${o.rows.length} parcel(s)</span> <button type="button" class="ps-restore" title="Month-by-month history of this land owner" onclick="event.stopPropagation(); app.phOpenOwner('${e(String(o.name).replace(/'/g, "\\'"))}')">📈</button>${admin && o.rows.filter((x) => x.live.length).length > 1 ? ` <button type="button" class="ps-reset" title="Start the census of all blocks of this land owner again" onclick="event.stopPropagation(); app.psResetOpen(${this.psRowIdx(o.rows[0])}, true)">🔄 Reset all</button>` : ''}${mix(o)}</td>
               ${PS_CATS.map((c) => `<td>${n(o.v[c.key])}</td>`).join('')}
               <td class="ps-prob">${n(o.problem)}</td>${regCols(o.registered, o.diff, o.regRows && o.regRows < o.rows.length)}${prodCols(o)}
               <td class="ps-total">${o.total.toLocaleString()}</td></tr>` +
