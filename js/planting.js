@@ -10,6 +10,7 @@
  *  Who (v5.1.1): Administrator, Planting Materials Supervisor, Planting Materials Officer.
  *  Setup (batch numbering): Administrator and Planting Materials Supervisor.
  *  Planting Materials staff see only this module (+ the Seednut Collection form, Sync, Settings, Profile).
+ *  v5.4.1: dark mode buttons (mustard) so Save etc. are visible.
  *  v5.4: Dashboard with drill-down to mother palm numbers, batch ages; 🌱 Sow / move to seed bed;
  *        losses as nuts (before sowing) or seedlings (after). Only sown seedlings can be planted.
  *  v5.2: Collections tab (sent vs received), nursery age from the FIRST received date:
@@ -755,6 +756,15 @@ Object.assign(FarmOpsApp.prototype, {
   const css = `
   .prod-root.pm-root { --pm:#1E3B2F; --pm2:#2c5241; --pe:#F5ECCB; --pink:#1c2a22; --pmut:#5f6650; --pcard:#FFF9E4; --pedge:#e3d6a6; --ptint:#eee3b9; --ptx:#1E3B2F; }
   html[data-mode="dark"] .prod-root.pm-root { --pe:#13261e; --pink:#F5ECCB; --pmut:#b7c4b6; --pcard:#1E3B2F; --pedge:#2f5444; --ptint:#284a3c; --ptx:#bcd6c5; }
+  /* v5.4.1 dark mode: forest-green fills disappear on forest-green cards, so use mustard there */
+  html[data-mode="dark"] .pm-root .pr-btn:not(.o) { background:#FFD95E; color:#13261e; }
+  html[data-mode="dark"] .pm-root .pr-btn:not(.o):hover { background:#ffe27f; }
+  html[data-mode="dark"] .pm-root .pr-pill.pm-ready { background:#FFD95E; color:#13261e; }
+  html[data-mode="dark"] .pm-root .pr-chip.on { background:#FFD95E; color:#13261e; border-color:#FFD95E; }
+  html[data-mode="dark"] .pm-root .pm-ab i:not(.y):not(.g), html[data-mode="dark"] .pm-root .pm-key span:first-child:before { background:var(--ptx); }
+  html[data-mode="dark"] .pm-root .pm-al.ready, html[data-mode="dark"] .pm-root .pr-stage.now { border-color:#FFD95E; }
+  html[data-mode="dark"] .pm-root .pm-gen { border-left-color:#FFD95E; } html[data-mode="dark"] .pm-root .pm-st:before { background:#FFD95E; }
+  html[data-mode="dark"] .pm-root .pm-tag.hi { outline-color:#FFD95E; }
   .pm-root .pr-head { color:#F5ECCB; } .pm-root .pr-tabs button.on, .pm-root .pr-btn:not(.o) { color:#F5ECCB; }
   .pm-root .pm-tag { display:inline-block; font:700 13px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; background:color-mix(in srgb,var(--pmu) 45%,var(--pcard)); color:var(--pink); border:1px dashed #b38f00; border-radius:8px; padding:1px 7px; white-space:nowrap; cursor:default; }
   .pm-root button.pm-tag { cursor:pointer; } .pm-root .pm-tag.hi { outline:3px solid var(--pm); } .pm-root .pm-tag.bad { border-color:var(--pred); color:var(--pred); }
