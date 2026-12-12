@@ -465,6 +465,10 @@ class FarmOpsApp {
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22V11"/><path d="M12 11C10 6 6 5 3 6c3 1 5 3 6 6"/><path d="M12 11c2-5 6-6 9-5-3 1-5 3-6 6"/><path d="M12 11c-1-4-4-7-8-8 3 2 5 5 5 8"/><path d="M12 11c1-4 4-7 8-8-3 2-5 5-5 8"/></svg>
         <span>Palm Category Summary</span>
       </div>
+      <div class="nav-link ${this.currentView === 'palm-history' ? 'active' : ''}" onclick="app.navigateTo('palm-history')">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg>
+        <span>Palm Category History</span>
+      </div>
       <div class="nav-link ${this.currentView === 'productivity' ? 'active' : ''}" onclick="app.navigateTo('productivity')">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5"/><path d="M9 2h6"/></svg>
         <span>Productivity</span>
