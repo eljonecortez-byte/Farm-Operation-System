@@ -10,6 +10,8 @@
  *  Who (v5.1.1): Administrator, Planting Materials Supervisor, Planting Materials Officer.
  *  Setup (batch numbering): Administrator and Planting Materials Supervisor.
  *  Planting Materials staff see only this module (+ the Seednut Collection form, Sync, Settings, Profile).
+ *  v5.4: Dashboard with drill-down to mother palm numbers, batch ages; 🌱 Sow / move to seed bed;
+ *        losses as nuts (before sowing) or seedlings (after). Only sown seedlings can be planted.
  *  v5.2: Collections tab (sent vs received), nursery age from the FIRST received date:
  *        warning at 5 months (“plantable soon”), plantable at 6 months (both set in Setup).
  *  Colours: Butter Cream 60 %, Forest Green #1E3B2F 30 %, Mustard 10 %.
@@ -47,22 +49,24 @@ Object.assign(FarmOpsApp.prototype, {
     const pm = cfg.plantMonths || 6, wm = cfg.warnMonths != null ? cfg.warnMonths : pm - 1, today = this.prodToday();
     const ready = this.pmAddMonths(b.date, pm), warn = this.pmAddMonths(b.date, wm);
     const months = b.date ? Math.max(0, Math.floor((new Date(today) - new Date(b.date)) / 2629800000)) : 0;
-    const status = ready && today >= ready ? 'ready' : warn && today >= warn ? 'soon' : 'grow';
-    return { ready, warn, months, status, label: { ready: '✅ Plantable', soon: '⏳ Plantable soon', grow: '🌱 Growing' }[status] };
+    const time = ready && today >= ready ? 'ready' : warn && today >= warn ? 'soon' : 'grow';
+    const status = b.seedlings > 0 ? time : b.waiting > 0 ? 'wait' : time;
+    const ageTxt = months >= 12 ? `${Math.floor(months / 12)} y${months % 12 ? ' ' + (months % 12) + ' mo' : ''}` : `${months} mo`;
+    return { ready, warn, months, ageTxt, status, label: { ready: '✅ Plantable', soon: '⏳ Plantable soon', grow: '🌱 Growing', wait: '🥥 Waiting to sow' }[status] };
   },
   pmAlertHtml(withPicker) {
     const e = (v) => this.esc(v), f = (n) => this.prodFmt(n);
-    const bs = this.pmBatches().filter((b) => b.inNursery > 0).map((b) => ({ ...b, stage: this.pmStage(b) }));
+    const bs = this.pmBatches().filter((b) => b.seedlings > 0).map((b) => ({ ...b, stage: this.pmStage(b) }));
     const ready = bs.filter((b) => b.stage.status === 'ready').sort((a, b) => a.date.localeCompare(b.date));
     const soon = bs.filter((b) => b.stage.status === 'soon').sort((a, b) => a.stage.ready.localeCompare(b.stage.ready));
     if (!ready.length && !soon.length) return '';
-    const sum = (a) => a.reduce((s, b) => s + b.inNursery, 0);
+    const sum = (a) => a.reduce((s, b) => s + b.seedlings, 0);
     return `<div class="pm-alert">
       ${ready.length ? `<div class="pm-al ready"><div><b>✅ Plantable seedlings: ${f(sum(ready))}</b> in ${ready.length} batch${ready.length > 1 ? 'es' : ''}</div>
-        ${withPicker !== false ? `<div class="pm-alrow"><select id="pm-al-pick" aria-label="Plantable batch">${ready.map((b) => `<option value="${e(b.code)}">${e(b.code)} · ${f(b.inNursery)} · ${e([b.nursery, b.bed].filter(Boolean).join(' › '))} · ${b.stage.months} mo</option>`).join('')}</select>
+        ${withPicker !== false ? `<div class="pm-alrow"><select id="pm-al-pick" aria-label="Plantable batch">${ready.map((b) => `<option value="${e(b.code)}">${e(b.code)} · ${f(b.seedlings)} seedlings · ${e(b.seedBed || [b.nursery, b.bed].filter(Boolean).join(' › '))} · ${b.stage.ageTxt}</option>`).join('')}</select>
         <button type="button" class="pr-btn sm" onclick="app.pmPlantFrom(document.getElementById('pm-al-pick').value)">🌴 Plant this batch</button></div>` : ''}</div>` : ''}
       ${soon.length ? `<div class="pm-al soon"><b>⏳ Plantable soon: ${f(sum(soon))}</b> seedlings in ${soon.length} batch${soon.length > 1 ? 'es' : ''}
-        <div class="pr-cap" style="margin:4px 0 0">${soon.slice(0, 8).map((b) => `<span class="pm-tag">${e(b.code)}</span> ${f(b.inNursery)} from ${e(this.pmDate(b.stage.ready))}`).join(' · ')}${soon.length > 8 ? ' …' : ''}</div></div>` : ''}
+        <div class="pr-cap" style="margin:4px 0 0">${soon.slice(0, 8).map((b) => `<span class="pm-tag">${e(b.code)}</span> ${f(b.seedlings)} from ${e(this.pmDate(b.stage.ready))}`).join(' · ')}${soon.length > 8 ? ' …' : ''}</div></div>` : ''}
     </div>`;
   },
   pmPalmNo(v) { const s = String(v == null ? '' : v).trim().replace(/\s+/g, '').replace(/^P/i, '').toUpperCase(); return /^\d+$/.test(s) ? String(parseInt(s, 10)) : s; },
@@ -141,7 +145,13 @@ Object.assign(FarmOpsApp.prototype, {
 
   pmBatches() {
     const d = this.pmState().data || {};
-    return (d.batches || []).map((b) => ({ ...b, inNursery: Math.max(0, b.received - b.lost - b.planted) }));
+    return (d.batches || []).map((b) => {
+      const inNursery = Math.max(0, b.received - b.lost - b.planted);
+      const legacy = b.sown == null;   // received before v5.4: everything counts as seedlings
+      const waiting = legacy ? 0 : Math.max(0, b.received - b.sown - (b.lost - (b.lostSown || 0)));
+      const seedlings = legacy ? inNursery : Math.max(0, b.sown - (b.lostSown || 0) - b.planted);
+      return { ...b, inNursery, legacy, waiting, seedlings, sownTotal: legacy ? b.received - (b.lost || 0) : b.sown };
+    });
   },
   pmPending() {
     const d = this.pmState().data || {};
@@ -207,37 +217,76 @@ Object.assign(FarmOpsApp.prototype, {
     const st = this.pmState(), d = st.data, e = (v) => this.esc(v), f = (n) => this.prodFmt(n);
     const months = [...new Set(d.collections.map((c) => c.date.slice(0, 7)))].sort().reverse();
     const farms = [...new Set(d.collections.map((c) => this.pmFarmOf(c.fb)))].sort();
-    const cols = d.collections.filter((c) => (st.month === 'All' || c.date.startsWith(st.month)) && (st.farm === 'All' || this.pmFarmOf(c.fb) === st.farm));
-    const bs = this.pmBatches();
-    const sum = (a, k) => a.reduce((s, x) => s + (+x[k] || 0), 0);
+    const okC = (c) => (st.month === 'All' || c.date.startsWith(st.month)) && (st.farm === 'All' || this.pmFarmOf(c.fb) === st.farm);
+    const okB = (b) => (st.month === 'All' || b.month === st.month) && (st.farm === 'All' || this.pmFarmOf(b.fb) === st.farm);
+    const cols = d.collections.filter(okC);
+    const bs = this.pmBatches().filter(okB);
+    const sum = (a, k) => a.reduce((s, x) => s + (typeof k === 'function' ? k(x) : (+x[k] || 0)), 0);
+    const pc = (c) => `${c.area}P${c.palm}`;
     const area = {}; (d.landOwners || []).forEach((l) => { area[l.name.toLowerCase()] = l.areaCode; });
-    const line = (lab, cs, cls, attrs) => `<tr class="${cls}" ${attrs || ''}><td>${lab}</td><td class="num">${f(sum(cs, 'nuts'))}</td><td class="num">${f(sum(cs, 'rejected'))}</td><td class="num"><b>${f(sum(cs, 'nuts') - sum(cs, 'rejected'))}</b></td><td class="num">${new Set(cs.map((c) => c.area + 'P' + c.palm)).size}</td></tr>`;
-    const los = [...new Set(cols.map((c) => c.lo))].sort();
+    const plantable = bs.filter((b) => b.seedlings > 0 && this.pmStage(b).status === 'ready');
+    // pipeline
+    const collected = sum(cols, 'nuts'), rec = sum(bs, 'received'), sown = sum(bs, 'sownTotal');
+    const steps = [['Nuts collected', collected, `${f(sum(cols, 'rejected'))} rejected`], ['Received by nursery', rec, ''], ['Sown in seed bed', sown, sum(bs, 'waiting') ? `${f(sum(bs, 'waiting'))} waiting to sow` : ''],
+      ['In the nursery now', sum(bs, 'inNursery'), sum(bs, 'lost') ? `${f(sum(bs, 'lost'))} lost` : ''], ['Plantable now', sum(plantable, 'seedlings'), ''], ['Planted', sum(bs, 'planted'), '']];
+    const mx = Math.max(1, ...steps.map((x) => x[1]));
+    const pipe = `<div class="pm-pipe">${steps.map(([l, n, x]) => `<div><b>${f(n)}</b><small>${l}</small>${x ? `<span class="pm-pl">${x}</span>` : ''}<i style="width:${(n / mx) * 100}%"></i></div>`).join('')}</div>`;
+    // land owner → farm → block → palm
+    const row = (lab, cs, b2, cls, attr) => `<tr class="${cls}" ${attr || ''}><td>${lab}</td><td class="num">${f(sum(cs, 'nuts'))}</td><td class="num">${f(sum(b2, 'received'))}</td><td class="num">${f(sum(b2, 'sownTotal'))}</td><td class="num">${f(sum(b2, 'planted'))}</td></tr>`;
+    const lname = (x) => String(x || '').toLowerCase();
+    const los = [...new Set(cols.map((c) => c.lo).concat(bs.map((b) => b.lo)))].filter(Boolean).sort();
+    st.openF = st.openF || new Set(); st.openB = st.openB || new Set();
     const rows = los.map((lo) => {
-      const cs = cols.filter((c) => c.lo === lo), op = st.open.has(lo), ac = area[lo.toLowerCase()] || (cs[0] && cs[0].area) || '';
-      let h = line(`<span class="chev">${op ? '▾' : '▸'}</span>${ac ? `<span class="pm-tag">${e(ac)}</span> ` : '<span class="pr-pill out">no area code</span> '}${e(lo)}`, cs, `it pm-lo ${op ? 'sel' : ''}`, `onclick="app.pmToggleLo('${e(lo).replace(/'/g, '&#39;')}')"`);
-      if (op) {
-        [...new Set(cs.map((c) => this.pmFarmOf(c.fb)))].sort().forEach((fm) => {
-          const cf = cs.filter((c) => this.pmFarmOf(c.fb) === fm);
-          h += line('🌴 ' + e(fm), cf, 'pm-sub');
-          [...new Set(cf.map((c) => c.fb))].sort().forEach((fb) => { h += line(e(fb), cf.filter((c) => c.fb === fb), 'pm-sub pm-sub2'); });
+      const cs = cols.filter((c) => c.lo === lo), b1 = bs.filter((b) => lname(b.lo) === lname(lo)), op = st.open.has(lo), ac = area[lname(lo)] || (cs[0] && cs[0].area) || '';
+      let h = row(`<span class="chev">${op ? '▾' : '▸'}</span>${ac ? `<span class="pm-tag">${e(ac)}</span> ` : '<span class="pr-pill out">no area code</span> '}${e(lo)}`, cs, b1, `it pm-lo ${op ? 'sel' : ''}`, `data-k="${e(lo)}" data-l="lo"`);
+      if (!op) return h;
+      [...new Set(cs.map((c) => this.pmFarmOf(c.fb)).concat(b1.map((b) => this.pmFarmOf(b.fb))))].sort().forEach((fm) => {
+        const kf = lo + '|' + fm, cf = cs.filter((c) => this.pmFarmOf(c.fb) === fm), bf = b1.filter((b) => this.pmFarmOf(b.fb) === fm), of = st.openF.has(kf);
+        h += row(`<span class="chev">${of ? '▾' : '▸'}</span>🌴 ${e(fm)}`, cf, bf, 'it pm-lo pm-sub', `data-k="${e(kf)}" data-l="f"`);
+        if (!of) return;
+        [...new Set(cf.map((c) => c.fb).concat(bf.map((b) => b.fb)))].sort().forEach((fb) => {
+          const kb = kf + '|' + fb, cb = cf.filter((c) => c.fb === fb), bb = bf.filter((b) => b.fb === fb), ob = st.openB.has(kb);
+          const palms = [...new Set(cb.map(pc).concat(bb.map((b) => b.mother)))].sort();
+          h += row(`<span class="chev">${ob ? '▾' : '▸'}</span>${e(fb)} · ${palms.length} mother palm${palms.length === 1 ? '' : 's'}`, cb, bb, 'it pm-lo pm-sub pm-sub2', `data-k="${e(kb)}" data-l="b"`);
+          if (!ob) return;
+          palms.forEach((p) => {
+            const cp = cb.filter((c) => pc(c) === p), bp = bb.filter((b) => b.mother === p);
+            h += `<tr class="pm-palm"><td><button type="button" class="pm-tag" onclick="app.pmTraceCode('${e(p)}')">${e(p)}</button> <span class="pr-cap">${cp.length} collection${cp.length === 1 ? '' : 's'}${bp.length ? ' · ' + bp.map((b) => b.code.slice(p.length)).join(', ') : ''}</span></td><td class="num">${f(sum(cp, 'nuts'))}</td><td class="num">${f(sum(bp, 'received'))}</td><td class="num">${f(sum(bp, 'sownTotal'))}</td><td class="num">${f(sum(bp, 'planted'))}</td></tr>`;
+          });
         });
-      }
+      });
       return h;
     }).join('') || '<tr><td colspan="5" class="pr-cap">No seednut collections for this filter.</td></tr>';
+    // batch ages
+    const ages = bs.filter((b) => b.inNursery > 0).map((b) => ({ ...b, g: this.pmStage(b) })).sort((a, b) => a.date.localeCompare(b.date));
+    const pm = (d.settings || {}).plantMonths || 6, scale = Math.max(pm * 2, 12);
+    const ageRows = ages.map((b) => `<tr><td><button type="button" class="pm-tag" onclick="app.pmTraceCode('${e(b.code)}')">${e(b.code)}</button><div class="pr-cap" style="margin:2px 0 0">${e(b.lo)} · ${e(b.fb)}<br>${f(b.seedlings)} seedlings${b.waiting ? ` · ${f(b.waiting)} to sow` : ''}</div></td>
+      <td class="num">${f(b.sownTotal)}</td>
+      <td style="min-width:118px"><b>${b.g.ageTxt}</b><div class="pm-ab"><i class="${b.g.status === 'ready' ? 'g' : b.g.status === 'soon' ? 'y' : ''}" style="width:${Math.min(100, (b.g.months / scale) * 100)}%"></i><em style="left:${(pm / scale) * 100}%"></em></div><span style="display:inline-block;margin-top:4px" class="pr-pill ${b.g.status === 'ready' ? 'ok pm-ready' : b.g.status === 'soon' || b.g.status === 'wait' ? 'low' : ''}">${b.g.label}</span></td></tr>`).join('') || '<tr><td colspan="3" class="pr-cap">The nursery is empty.</td></tr>';
+    // per month
     const last = months.slice(0, 12).reverse();
-    const per = last.map((m) => ({ m, c: sum(d.collections.filter((c) => c.date.startsWith(m)), 'nuts'), r: sum(bs.filter((b) => b.month === m), 'received') }));
-    const mx = Math.max(1, ...per.map((p) => Math.max(p.c, p.r)));
-    const tile = (n, l, cls) => `<div class="t ${cls || ''}"><b>${f(n)}</b><small>${l}</small></div>`;
-    const pending = this.pmPending();
-    return `${this.pmAlertHtml()}<div class="pr-tiles" style="margin-bottom:14px">${tile(sum(cols, 'nuts'), 'Nuts collected')}${tile(sum(cols, 'nuts') - sum(cols, 'rejected'), 'Good nuts')}${tile(sum(bs, 'received'), 'Received in nursery')}${tile(sum(bs, 'inNursery'), 'In nursery now')}${tile(sum(bs, 'planted'), 'Planted')}${tile(sum(bs, 'lost'), 'Nursery losses', sum(bs, 'lost') ? 'warn' : '')}${tile(pending.groups.length, 'Batches waiting', pending.groups.length ? 'warn' : '')}</div>
-      <div class="pr-grid2"><div class="pr-card">${this.prodHead('📊', 'Seednuts per land owner', 'Tap a land owner for farm and block')}
-        <div class="pr-body"><div class="pr-filt" style="margin-top:0"><select aria-label="Month" onchange="app.pmSet('month', this.value)"><option value="All">All months</option>${months.map((m) => `<option value="${m}" ${m === st.month ? 'selected' : ''}>${PM_MON[+m.slice(5) - 1]} ${m.slice(0, 4)}</option>`).join('')}</select>
-          <select aria-label="Farm" onchange="app.pmSet('farm', this.value)"><option value="All">All farms</option>${farms.map((x) => `<option ${x === st.farm ? 'selected' : ''}>${e(x)}</option>`).join('')}</select></div>
-          <div class="pr-scroll"><table class="pr-inv"><thead><tr><th>Land owner (area code)</th><th class="num">Collected</th><th class="num">Rejected</th><th class="num">Good</th><th class="num">Mother palms</th></tr></thead><tbody>${rows}</tbody></table></div>
-          <p class="pr-cap">From the Seednut Collection reports (Invalid reports are left out).</p></div></div>
-        <div class="pr-card">${this.prodHead('📅', 'Per month', 'Collected (green) and received in the nursery (mustard)')}
-          <div class="pr-body">${per.length ? per.map((p) => `<div class="pm-bar"><span>${PM_MON[+p.m.slice(5) - 1]} ${p.m.slice(2, 4)}</span><i style="width:${(p.c / mx) * 100}%"></i><span class="num">${f(p.c)}</span></div><div class="pm-bar"><span class="pr-cap">B${this.pmBatchNo(p.m + '-01') || '–'}</span><i class="y" style="width:${(p.r / mx) * 100}%"></i><span class="num">${f(p.r)}</span></div>`).join('') : '<p class="pr-cap">No collections yet.</p>'}</div></div></div>`;
+    const allB = this.pmBatches();
+    const per = last.map((m) => ({ m, c: sum(d.collections.filter((c) => c.date.startsWith(m)), 'nuts'), r: sum(allB.filter((b) => b.month === m), 'received'), s: sum(allB.filter((b) => b.month === m), 'sownTotal') }));
+    const pmx = Math.max(1, ...per.map((p) => Math.max(p.c, p.r, p.s)));
+    return `${this.pmAlertHtml()}
+      <div class="pr-filt" style="margin-top:0"><select aria-label="Month" onchange="app.pmSet('month', this.value)"><option value="All">All months</option>${months.map((m) => `<option value="${m}" ${m === st.month ? 'selected' : ''}>${PM_MON[+m.slice(5) - 1]} ${m.slice(0, 4)}</option>`).join('')}</select>
+        <select aria-label="Farm" onchange="app.pmSet('farm', this.value)"><option value="All">All farms</option>${farms.map((x) => `<option ${x === st.farm ? 'selected' : ''}>${e(x)}</option>`).join('')}</select></div>
+      ${pipe}
+      <div class="pr-grid2"><div class="pr-card">${this.prodHead('📊', 'Per land owner', 'Tap a land owner → farm → block → mother palm numbers')}
+        <div class="pr-body"><div class="pr-scroll"><table class="pr-inv"><thead><tr><th>Land owner / palm</th><th class="num">Collected</th><th class="num">Received</th><th class="num">Sown</th><th class="num">Planted</th></tr></thead><tbody onclick="app.pmDashClick(event)">${rows}</tbody></table></div>
+        <p class="pr-cap">Collected = nuts in the Seednut Collection reports. Received, sown and planted follow the batches of those mother palms.</p></div></div>
+        <div><div class="pr-card">${this.prodHead('🌱', 'Batch age in the nursery', `From the first received date · plantable at ${pm} months`)}<div class="pr-body"><div class="pr-scroll"><table class="pr-inv"><thead><tr><th>Batch</th><th class="num">Sown</th><th>Age · stage</th></tr></thead><tbody>${ageRows}</tbody></table></div>
+          <p class="pr-cap">The tick on each bar is the ${pm}-month mark.</p></div></div>
+        <div class="pr-card">${this.prodHead('📅', 'Per month', 'Collected, received and sown')}<div class="pr-body"><div class="pm-key"><span style="--c:var(--pm)">Collected</span><span style="--c:#e6b800">Received</span><span style="--c:#2e9e5b">Sown</span></div>
+          ${per.length ? per.map((p) => `<div class="pm-bar"><span>${PM_MON[+p.m.slice(5) - 1]} ${p.m.slice(2, 4)}</span><i style="width:${(p.c / pmx) * 100}%"></i><span class="num">${f(p.c)}</span></div><div class="pm-bar"><span class="pr-cap">B${this.pmBatchNo(p.m + '-01') || '–'}</span><i class="y" style="width:${(p.r / pmx) * 100}%"></i><span class="num">${f(p.r)}</span></div><div class="pm-bar"><span></span><i class="g" style="width:${(p.s / pmx) * 100}%"></i><span class="num">${f(p.s)}</span></div>`).join('') : '<p class="pr-cap">No collections yet.</p>'}</div></div></div></div>`;
+  },
+  pmBedTxt(x) { x = String(x || ''); return /^\s*seed\s*bed/i.test(x) ? x : 'Seed bed ' + x; },
+  pmDashClick(ev) {
+    const tr = ev.target.closest('tr.pm-lo');
+    if (!tr || ev.target.closest('button')) return;
+    const st = this.pmState(), k = tr.dataset.k, set = tr.dataset.l === 'b' ? st.openB : tr.dataset.l === 'f' ? st.openF : st.open;
+    if (set.has(k)) set.delete(k); else set.add(k);
+    this.pmRender();
   },
   /* ---------------- collections: what was sent and what the nursery received ---------------- */
 
@@ -349,15 +398,16 @@ Object.assign(FarmOpsApp.prototype, {
     bs.forEach((b) => { const k = [b.nursery, b.bed, b.row].filter(Boolean).join(' › ') || 'No location'; (beds[k] = beds[k] || []).push(b); });
     const age = (ymd) => { const d = new Date(ymd + 'T00:00:00'); return isNaN(d) ? '' : Math.max(0, Math.floor((Date.now() - d) / 2629800000)); };
     const all = this.pmBatches();
-    return `${this.pmAlertHtml()}<div class="pr-tiles" style="margin-bottom:14px"><div class="t"><b>${bs.length}</b><small>Batches in the nursery</small></div><div class="t"><b>${f(sum(bs, 'inNursery'))}</b><small>Seedlings now</small></div>
+    return `${this.pmAlertHtml()}<div class="pr-tiles" style="margin-bottom:14px"><div class="t"><b>${bs.length}</b><small>Batches in the nursery</small></div><div class="t"><b>${f(sum(bs, 'seedlings'))}</b><small>Seedlings in seed beds</small></div><div class="t ${sum(bs, 'waiting') ? 'warn' : ''}"><b>${f(sum(bs, 'waiting'))}</b><small>Nuts waiting to sow</small></div>
       <div class="t ${sum(all, 'lost') ? 'warn' : ''}"><b>${f(sum(all, 'lost'))}</b><small>Losses (culled / dead)</small></div><div class="t"><b>${Object.keys(beds).length}</b><small>Beds in use</small></div></div>
       <div class="pr-card">${this.prodHead('🌱', 'Nursery inventory', 'Where every batch is now')}<div class="pr-body">
         ${Object.keys(beds).length ? `<div class="pm-beds">${Object.entries(beds).sort().map(([k, list]) => `<div class="pm-bed"><h4>📍 ${e(k)}</h4>${list.map((b) => `<div class="pm-bb">
           <span class="pm-tag">${e(b.code)}</span>${b.father ? ' <span class="pr-pill low">hybrid</span>' : ''}
-          <div><b>${f(b.inNursery)}</b> seedlings · first received ${e(this.pmDate(b.date))} · <span class="pr-pill">${age(b.date)} mo old</span>${b.lost ? ` <span class="pr-pill out">${f(b.lost)} lost</span>` : ''}</div>
-          <div>${(() => { const g = this.pmStage(b); return `<span class="pr-pill ${g.status === 'ready' ? 'ok pm-ready' : g.status === 'soon' ? 'low' : ''}">${g.label}</span> ${g.status === 'ready' ? '' : `<span class="pr-cap">plantable from ${e(this.pmDate(g.ready))}</span>`}`; })()}</div>
-          <div class="pr-row"><button type="button" class="pr-btn o sm" onclick="app.pmMoveOpen('${e(b.code)}')">↔ Move</button><button type="button" class="pr-btn o sm" onclick="app.pmLossOpen('${e(b.code)}')">✕ Record loss</button>${this.pmStage(b).status === 'ready' ? `<button type="button" class="pr-btn o sm" onclick="app.pmPlantFrom('${e(b.code)}')">🌴 Plant</button>` : ''}<button type="button" class="pr-btn o sm" onclick="app.pmTraceCode('${e(b.code)}')">🔎</button></div></div>`).join('')}</div>`).join('')}</div>` : '<p class="pr-cap">The nursery is empty. Receive batches in 📥 Nursery Receiving.</p>'}
-        <p class="pr-cap">Moves and losses are kept in the batch history, so Trace shows them.</p></div></div>`;
+          <div><b>${f(b.seedlings)}</b> seedlings${b.waiting ? ` · <b>${f(b.waiting)}</b> nuts waiting to sow` : ''} · first received ${e(this.pmDate(b.date))} · <span class="pr-pill">${this.pmStage(b).ageTxt}</span>${b.lost ? ` <span class="pr-pill out">${f(b.lost)} lost</span>` : ''}</div>
+          ${b.seedBed ? `<div class="pr-cap" style="margin:2px 0 0">🌱 ${e(this.pmBedTxt(b.seedBed))}${b.sownDate ? ' · first sown ' + e(this.pmDate(b.sownDate)) : ''}</div>` : ''}
+          <div>${(() => { const g = this.pmStage(b); return `<span class="pr-pill ${g.status === 'ready' ? 'ok pm-ready' : g.status === 'soon' || g.status === 'wait' ? 'low' : ''}">${g.label}</span> ${g.status === 'ready' ? '' : `<span class="pr-cap">plantable from ${e(this.pmDate(g.ready))}</span>`}`; })()}</div>
+          <div class="pr-row">${b.waiting > 0 && !b.legacy ? `<button type="button" class="pr-btn sm" onclick="app.pmSowOpen('${e(b.code)}')">🌱 Sow</button>` : ''}<button type="button" class="pr-btn o sm" onclick="app.pmMoveOpen('${e(b.code)}')">↔ Move</button><button type="button" class="pr-btn o sm" onclick="app.pmLossOpen('${e(b.code)}')">✕ Record loss</button>${this.pmStage(b).status === 'ready' ? `<button type="button" class="pr-btn o sm" onclick="app.pmPlantFrom('${e(b.code)}')">🌴 Plant</button>` : ''}<button type="button" class="pr-btn o sm" onclick="app.pmTraceCode('${e(b.code)}')">🔎</button></div></div>`).join('')}</div>`).join('')}</div>` : '<p class="pr-cap">The nursery is empty. Receive batches in 📥 Nursery Receiving.</p>'}
+        <p class="pr-cap">Sowing, moves and losses are kept in the batch history, so Trace shows them. Only sown seedlings can be planted.</p></div></div>`;
   },
 
   pmModal(title, body, label, onSave) {
@@ -380,15 +430,34 @@ Object.assign(FarmOpsApp.prototype, {
       this.closeModal('form-modal'); await this.pmLoad(true); this.pmRender();
     });
   },
+  pmSowOpen(code) {
+    const b = this.pmBatches().find((x) => x.code === code);
+    this.pmModal(`🌱 Sow · ${code}`, `<p class="pr-cap">${b.waiting} nuts waiting to be sown (received ${this.esc(this.pmDate(b.date))}).</p>
+      <div class="pr-fields"><label>Date sown *<input type="date" id="pm-w-date" value="${this.prodToday()}" max="${this.prodToday()}"></label><label>Number sown *<input id="pm-w-qty" inputmode="numeric" value="${b.waiting}"></label>
+      <label>Seed bed<input id="pm-w-bed" value="${this.esc((b.seedBed || '').split(' › ')[0] || '')}" placeholder="e.g. Seed bed 2"></label><label>Row<input id="pm-w-row" value="${this.esc((b.seedBed || '').split(' › ')[1] || '')}" placeholder="e.g. Row 4"></label></div>`, 'Save sowing', async () => {
+      const v = (id) => ((document.getElementById(id) || {}).value || '').trim();
+      const q = parseInt(v('pm-w-qty'), 10);
+      if (!(q > 0) || q > b.waiting) { this.showToast(`Type a number from 1 to ${b.waiting}.`, 'warning'); return; }
+      const r = await this.pmSubmit([{ entry: { entryId: this.prodNewId('PW'), kind: 'sow', batch: code, date: v('pm-w-date'), qty: q, bed: v('pm-w-bed'), row: v('pm-w-row') }, label: `Sow ${code} · ${q}` }]);
+      if (!r || !r[0].ok) return;
+      if (!r[0].queued) this.showToast(`${q} nuts sown.`, 'success');
+      this.closeModal('form-modal'); await this.pmLoad(true); this.pmRender();
+    });
+  },
   pmLossOpen(code) {
     const b = this.pmBatches().find((x) => x.code === code);
-    this.pmModal(`Record loss · ${code}`, `<p class="pr-cap">${b.inNursery} seedlings in the nursery.</p>
+    const both = !b.legacy && b.waiting > 0 && b.seedlings > 0;
+    const def = b.legacy || b.waiting === 0 ? 'seedling' : 'nut';
+    this.pmModal(`Record loss · ${code}`, `<p class="pr-cap">${b.seedlings} seedlings${b.waiting ? ` · ${b.waiting} nuts waiting to sow` : ''}.</p>
       <div class="pr-fields"><label>Date *<input type="date" id="pm-l-date" value="${this.prodToday()}" max="${this.prodToday()}"></label><label>Number lost *<input id="pm-l-qty" inputmode="numeric"></label>
+      <label class="full">Lost as<select id="pm-l-stage" ${both ? '' : 'disabled'}><option value="nut" ${def === 'nut' ? 'selected' : ''}>Nuts before sowing (rotten, not germinated)</option><option value="seedling" ${def === 'seedling' ? 'selected' : ''}>Seedlings (culled, dead)</option></select></label>
       <label class="full">Reason<select id="pm-l-why"><option>Culled – weak / off-type</option><option>Dead</option><option>Rotten nut / not germinated</option><option>Pest / disease</option><option>Other</option></select></label></div>`, 'Save loss', async () => {
       const v = (id) => ((document.getElementById(id) || {}).value || '').trim();
+      const stage = v('pm-l-stage') || def;
+      const max = stage === 'nut' ? b.waiting : b.seedlings;
       const q = parseInt(v('pm-l-qty'), 10);
-      if (!(q > 0) || q > b.inNursery) { this.showToast(`Type a number from 1 to ${b.inNursery}.`, 'warning'); return; }
-      const r = await this.pmSubmit([{ entry: { entryId: this.prodNewId('PL'), kind: 'loss', batch: code, date: v('pm-l-date'), qty: q, reason: v('pm-l-why') }, label: `Loss ${code} · ${q}` }]);
+      if (!(q > 0) || q > max) { this.showToast(`Type a number from 1 to ${max}.`, 'warning'); return; }
+      const r = await this.pmSubmit([{ entry: { entryId: this.prodNewId('PL'), kind: 'loss', batch: code, date: v('pm-l-date'), qty: q, stage, reason: v('pm-l-why') }, label: `Loss ${code} · ${q}` }]);
       if (!r || !r[0].ok) return;
       if (!r[0].queued) this.showToast('Loss recorded.', 'success');
       this.closeModal('form-modal'); await this.pmLoad(true); this.pmRender();
@@ -401,20 +470,20 @@ Object.assign(FarmOpsApp.prototype, {
 
   pmPlaHtml() {
     const st = this.pmState(), d = st.data, e = (v) => this.esc(v), f = (n) => this.prodFmt(n);
-    const bs = this.pmBatches().filter((b) => b.inNursery > 0 && this.pmStage(b).status === 'ready');
-    const later = this.pmBatches().filter((b) => b.inNursery > 0 && this.pmStage(b).status !== 'ready').sort((a, b) => a.date.localeCompare(b.date));
+    const bs = this.pmBatches().filter((b) => b.seedlings > 0 && this.pmStage(b).status === 'ready');
+    const later = this.pmBatches().filter((b) => b.inNursery > 0 && !(b.seedlings > 0 && this.pmStage(b).status === 'ready')).sort((a, b) => a.date.localeCompare(b.date));
     const los = (d.landOwners || []).slice().sort((a, b) => a.name.localeCompare(b.name));
     const recent = (d.events || []).filter((x) => x.type === 'Planted').slice(-8).reverse();
     return `${this.pmAlertHtml(false)}<div class="pr-grid2"><div class="pr-card">${this.prodHead('🌴', 'Planting', 'Seedlings leave the nursery; each palm gets a new palm code', auth.getUserRole())}
       <div class="pr-body">${bs.length ? `<div class="pr-fields">
-        <label class="full">Plantable batch * <em>(${(st.data.settings || {}).plantMonths || 6}+ months in the nursery)</em><select id="pm-p-b" onchange="app.pmPlaUpdate()">${bs.map((b) => `<option value="${e(b.code)}" ${b.code === st.plaBatch ? 'selected' : ''}>${e(b.code)} · ${f(b.inNursery)} seedlings · ${this.pmStage(b).months} mo · ${e([b.nursery, b.bed].filter(Boolean).join(' › '))}</option>`).join('')}</select></label>
+        <label class="full">Plantable batch * <em>(${(st.data.settings || {}).plantMonths || 6}+ months in the nursery)</em><select id="pm-p-b" onchange="app.pmPlaUpdate()">${bs.map((b) => `<option value="${e(b.code)}" ${b.code === st.plaBatch ? 'selected' : ''}>${e(b.code)} · ${f(b.seedlings)} seedlings · ${this.pmStage(b).ageTxt} · ${e(b.seedBed || [b.nursery, b.bed].filter(Boolean).join(' › '))}</option>`).join('')}</select></label>
         <label>Planting date *<input type="date" id="pm-p-date" value="${this.prodToday()}" max="${this.prodToday()}"></label>
         <label>Land owner (planting site) *<select id="pm-p-lo" onchange="app.pmPlaLo()"><option value="">—</option>${los.map((l) => `<option value="${e(l.id)}">${e(l.name)}${l.claif ? ' · ' + e(l.claif) : ''}${l.areaCode ? ` (${e(l.areaCode)})` : ' — no area code'}</option>`).join('')}</select></label>
         <label class="full">Parcel · Farm &amp; Block<select id="pm-p-fb"><option value="">—</option></select></label>
         <label class="full">New palm number(s) * <em>e.g. 5001-5020, 5025</em><input id="pm-p-nums" oninput="app.pmPlaUpdate()" placeholder="5001-5020"></label></div>
         <div class="pr-lot-box"><small id="pm-p-head">New palm codes</small><div id="pm-p-codes" class="pm-palms"></div><div class="how" id="pm-p-how"></div></div>
         <button type="button" class="pr-btn" id="pm-p-save" onclick="app.pmPlaSubmit()">Save planting</button>` : `<p class="pr-found" style="margin-top:0">No plantable seedlings yet. Seedlings can be planted ${(st.data.settings || {}).plantMonths || 6} months after their batch was first received.</p>`}
-        ${later.length ? `<div class="pr-sub">Still growing</div><div class="pr-mv big">${later.map((b) => `<div><span>${e(this.prodShort(this.pmStage(b).ready))}</span><span><span class="pm-tag">${e(b.code)}</span><br><small class="pr-cap">${f(b.inNursery)} seedlings · ${this.pmStage(b).label}</small></span><span class="pr-cap">${this.pmStage(b).months} mo</span></div>`).join('')}</div>` : ''}</div></div>
+        ${later.length ? `<div class="pr-sub">Still growing</div><div class="pr-mv big">${later.map((b) => `<div><span>${e(this.prodShort(this.pmStage(b).ready))}</span><span><span class="pm-tag">${e(b.code)}</span><br><small class="pr-cap">${f(b.seedlings)} seedlings${b.waiting ? `, ${f(b.waiting)} to sow` : ''} · ${this.pmStage(b).label}</small></span><span class="pr-cap">${this.pmStage(b).ageTxt}</span></div>`).join('')}</div>` : ''}</div></div>
       <div class="pr-card">${this.prodHead('🕘', 'Recent planting', 'Last 8')}<div class="pr-body pr-mv big">${recent.map((x) => `<div><span>${e(this.prodShort(x.date))}</span><span><span class="pm-tag">${e(x.batch)}</span><br><small class="pr-cap">${e(x.to)} · ${e(x.details)}</small></span><span class="in">${f(x.qty)} 🌴</span></div>`).join('') || '<p class="pr-cap">Nothing planted yet.</p>'}</div></div></div>`;
   },
   pmPlaLo() {
@@ -444,7 +513,7 @@ Object.assign(FarmOpsApp.prototype, {
     const taken = new Set((st.data.palms || []).map((x) => x.code));
     const codes = lo && lo.areaCode && p.nums ? p.nums.map((n) => `${lo.areaCode}P${n}`) : [];
     if (!err && lo && !lo.areaCode) err = `${lo.name} has no area code. Type it in the LandOwners sheet.`;
-    if (!err && b && codes.length > b.inNursery) err = `Only ${b.inNursery} seedlings of ${b.code} are in the nursery.`;
+    if (!err && b && codes.length > b.seedlings) err = `Only ${b.seedlings} sown seedlings of ${b.code} are in the seed bed.`;
     const dup = codes.filter((c, i) => taken.has(c) || codes.indexOf(c) !== i);
     if (!err && dup.length) err = `Already used: ${dup.slice(0, 3).join(', ')}`;
     document.getElementById('pm-p-head').textContent = codes.length ? `${codes.length} new palm code(s), each linked to ${b ? b.code : ''} (mother ${b ? b.mother : ''}${b && b.father ? ' × ' + b.father : ''})` : 'New palm codes';
@@ -497,10 +566,10 @@ Object.assign(FarmOpsApp.prototype, {
     const batchSteps = (b, hi) => {
       const cs = b.reportIds.map((id) => cols.get(id)).filter(Boolean);
       return cs.map((c) => `<div class="pm-st"><h4>🥥 Collected ${e(this.pmDate(c.date))}</h4><p>${f(c.nuts)} nuts, ${f(c.rejected)} rejected · ${e(c.lo)} · ${e(c.fb)}${c.by ? ' · ' + e(c.by) : ''}</p></div>`).join('') +
-        ev(b.code).map((x) => `<div class="pm-st"><h4>${{ Received: '📥', Moved: '↔', Loss: '✕', Planted: '🌴' }[x.type] || '•'} ${e(x.type)} ${e(this.pmDate(x.date))}${x.type === 'Received' ? ` as <span class="pm-tag">${e(b.code)}</span>` : ''}</h4>
+        ev(b.code).map((x) => `<div class="pm-st"><h4>${{ Received: '📥', Sown: '🌱', Moved: '↔', Loss: '✕', Planted: '🌴' }[x.type] || '•'} ${e(x.type)} ${e(this.pmDate(x.date))}${x.type === 'Received' ? ` as <span class="pm-tag">${e(b.code)}</span>` : ''}</h4>
           <p>${[x.qty ? f(x.qty) + ({ Planted: ' palms', Loss: ' lost', Moved: ' seedlings' }[x.type] || ' nuts') : '', x.from ? e(x.from) + ' → ' + e(x.to) : e(x.to), e(x.details), e(x.by)].filter(Boolean).join(' · ')}</p>
           ${x.type === 'Planted' ? `<div class="pm-palms">${(d.palms || []).filter((p) => p.batch === b.code && p.date === x.date).map((p) => `<button type="button" class="pm-tag ${p.code === hi ? 'hi' : ''}" onclick="app.pmTraceCode('${e(p.code)}')">${e(p.code)}</button>`).join('')}</div>` : ''}</div>`).join('') +
-        `<div class="pm-st"><h4>📍 Now</h4><p>${f(b.inNursery)} in ${e([b.nursery, b.bed, b.row].filter(Boolean).join(' › ') || 'the nursery')} · ${f(b.planted)} planted · ${f(b.lost)} lost</p></div>`;
+        `<div class="pm-st"><h4>📍 Now</h4><p>${f(b.seedlings)} seedlings${b.waiting ? ' + ' + f(b.waiting) + ' nuts to sow' : ''} in ${e(b.seedBed ? this.pmBedTxt(b.seedBed) : [b.nursery, b.bed, b.row].filter(Boolean).join(' › ') || 'the nursery')} · ${f(b.planted)} planted · ${f(b.lost)} lost</p></div>`;
     };
     const offspring = (palm) => bs.filter((b) => b.mother === palm);
     let html = '', cur = null, palmCode = '', gen = 0, guard = 0;
@@ -707,6 +776,19 @@ Object.assign(FarmOpsApp.prototype, {
   .pm-root .pm-al b { font-size:16px; } .pm-root .pm-alrow { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:8px; }
   .pm-root .pm-alrow select { flex:1 1 260px; width:auto; margin:0; } .pm-root .pm-alrow .pr-btn { margin:0; min-height:42px; }
   .pm-root .pr-pill.pm-ready { background:var(--pm); color:#F5ECCB; }
+  .pm-root .pm-pipe { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); border:1px solid var(--pedge); border-radius:16px; overflow:hidden; margin-bottom:14px; background:var(--pcard); }
+  .pm-root .pm-pipe > div { padding:12px 14px; border-right:1px solid var(--pedge); } .pm-root .pm-pipe > div:last-child { border-right:0; }
+  .pm-root .pm-pipe b { display:block; font-size:26px; font-weight:800; line-height:1.1; } .pm-root .pm-pipe small { display:block; color:var(--pmut); font-size:12.5px; }
+  .pm-root .pm-pipe i { display:block; height:6px; border-radius:3px; background:var(--pm); margin-top:8px; min-width:2px; } html[data-mode="dark"] .pm-root .pm-pipe i { background:var(--ptx); }
+  .pm-root .pm-pl { display:block; color:var(--pred); font-size:12px; }
+  @media (max-width:860px) { .pm-root .pm-pipe { grid-template-columns:repeat(3,minmax(0,1fr)); } .pm-root .pm-pipe > div { border-bottom:1px solid var(--pedge); } }
+  @media (max-width:460px) { .pm-root .pm-pipe { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+  .pm-root tr.pm-palm td { font-size:13px; background:color-mix(in srgb,var(--ptint) 45%,var(--pcard)); } .pm-root tr.pm-palm td:first-child { padding-left:62px; }
+  .pm-root .pm-ab { height:10px; border-radius:5px; background:var(--ptint); position:relative; overflow:hidden; margin-top:3px; }
+  .pm-root .pm-ab i { position:absolute; inset:0 auto 0 0; background:var(--pm); border-radius:5px; } .pm-root .pm-ab i.y { background:#e6b800; } .pm-root .pm-ab i.g { background:#2e9e5b; }
+  .pm-root .pm-ab em { position:absolute; top:0; bottom:0; width:2px; background:var(--pink); opacity:.4; }
+  .pm-root .pm-bar i.g { background:#2e9e5b; }
+  .pm-root .pm-key { display:flex; gap:12px; flex-wrap:wrap; font-size:12.5px; color:var(--pmut); margin-bottom:6px; } .pm-root .pm-key span:before { content:""; display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:5px; vertical-align:-1px; background:var(--c); }
   .pm-root .pm-palms { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; }
   .pm-root .pm-gen { border:1px solid var(--pedge); border-left:5px solid var(--pm); border-radius:14px; padding:10px 14px; margin-bottom:12px; background:var(--pcard); }
   .pm-root .pm-gen.founder { border-left-color:var(--pmu); } .pm-root .pm-gh { font-weight:800; font-size:15.5px; display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
