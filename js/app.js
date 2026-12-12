@@ -2183,6 +2183,7 @@ class FarmOpsApp {
     `;
 
     await this.populateCascadingDropdowns('reg-landowner', 'reg-parcel', 'reg-block');
+    this.captureCurrentGps();   // v5.6.1: fresh GPS for this report
     await this.populateActivityDropdown('reg-cycle', 'Regular Activity', 'Cycle');
     if (this.dvAttachHints) {
       await this.dvAttachHints({
@@ -2329,6 +2330,7 @@ class FarmOpsApp {
     `;
 
     await this.populateCascadingDropdowns('irreg-landowner', 'irreg-parcel', 'irreg-block');
+    this.captureCurrentGps();   // v5.6.1: fresh GPS for this report
     await this.populateActivityDropdown('irreg-treatment', 'Irregular Activity', 'Pest and Disease Treatment (Soil Drench)');
     await this.populateActivityDropdown('irreg-activity-dropdown', 'Irregular Activity', 'Irregular Activity');
   }
@@ -2433,6 +2435,7 @@ class FarmOpsApp {
     `;
 
     await this.populateCascadingDropdowns('other-landowner', 'other-parcel', 'other-block');
+    this.captureCurrentGps();   // v5.6.1: fresh GPS for this report
     await this.populateActivityDropdown('other-activity-select', 'Other Farm Activity', 'Other Activities');
     await this.populateActivityDropdown('other-unit-select', 'Other Farm Activity', 'Unit');
   }
@@ -2563,6 +2566,7 @@ class FarmOpsApp {
     `;
 
     await this.populateCascadingDropdowns('palm-landowner', 'palm-parcel', 'palm-block');
+    this.captureCurrentGps();   // v5.6.1: fresh GPS for this report
   }
 
   async submitPalmCategoryActivity() {
@@ -2845,6 +2849,7 @@ class FarmOpsApp {
     `;
 
     await this.populateCascadingDropdowns('pest-landowner', 'pest-parcel', 'pest-block');
+    this.captureCurrentGps();   // v5.6.1: fresh GPS for this report
     await this.populateActivityDropdown('pest-target', 'Pest and Disease Activity', 'Target Pest');
     await this.populateActivityDropdown('pest-input-used', 'Pest and Disease Activity', 'Input Used');
     await this.populateActivityDropdown('pest-unit', 'Pest and Disease Activity', 'Unit');
