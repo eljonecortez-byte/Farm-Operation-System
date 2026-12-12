@@ -1,6 +1,6 @@
 /**
  * FARM OPERATIONS, ACTIVITY MONITORING & KPI MANAGEMENT SYSTEM
- * Trip route, kilometres & speed (v5.5.0) — part of Travel Monitoring
+ * Trip route, kilometres & speed (v5.5.0; v5.6.1 resume / live update fix) — part of Travel Monitoring
  *
  *  GPS records on the driver's phone ONLY while the vehicle is moving:
  *     🚜 Departure → 📍 Field arrival            = leg 1
@@ -468,16 +468,16 @@ Object.assign(FarmOpsApp.prototype, {
     return h;
   };
   // keep the live numbers moving; pick up the recording when the app opens again
-  setInterval(() => { if (document.getElementById('tm-live') && window.app) app.tmLiveUpdate(); }, 2000);
+  setInterval(() => { if (document.getElementById('tm-live') && typeof app !== 'undefined') app.tmLiveUpdate(); }, 2000);
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState !== 'visible' || !window.app || !app.tmGpsActiveLeg || !app.tmGpsActiveLeg()) return;
+    if (document.visibilityState !== 'visible' || typeof app === 'undefined' || !app.tmGpsActiveLeg || !app.tmGpsActiveLeg()) return;
     // phones may have stopped the GPS while hidden: start it again
     if (app._gpsWatch != null) { navigator.geolocation.clearWatch(app._gpsWatch); app._gpsWatch = null; }
     app._wake = null; app.tmGpsWatch();
   });
-  window.addEventListener('pagehide', () => { if (window.app && app._gps) db.setSetting('tm:gps', app._gps); });
-  window.addEventListener('online', () => { if (window.app && app._gps && app._gps.legs.some((l) => l.end && !l.sent)) app.tmGpsSend(true); });
-  const boot = () => { if (window.app && window.auth && auth.getCurrentUser()) app.tmGpsResume(); else setTimeout(boot, 2000); };
+  window.addEventListener('pagehide', () => { if (typeof app !== 'undefined' && app._gps) db.setSetting('tm:gps', app._gps); });
+  window.addEventListener('online', () => { if (typeof app !== 'undefined' && app._gps && app._gps.legs.some((l) => l.end && !l.sent)) app.tmGpsSend(true); });
+  const boot = () => { if (typeof app !== 'undefined' && typeof auth !== 'undefined' && auth.getCurrentUser()) app.tmGpsResume(); else setTimeout(boot, 2000); };
   setTimeout(boot, 2500);
 })();
 
