@@ -176,6 +176,13 @@ class SyncService {
    * 3. Triggers immediate sync if online
    */
   async submitReportLocally(reportData) {
+    // v5.6.1: every report gets GPS — if the form had no position yet, get one now (max ~8 s, else the last known one)
+    if ((reportData.gpsLatitude === '' || reportData.gpsLatitude == null) && typeof app !== 'undefined' && app && app.captureCurrentGps) {
+      try {
+        const c = await app.captureCurrentGps();
+        if (c) { reportData = { ...reportData, gpsLatitude: c.latitude, gpsLongitude: c.longitude, gpsAccuracy: reportData.gpsAccuracy || Math.round(c.accuracy) }; }
+      } catch (e) { /* no GPS: saved without position */ }
+    }
     const reportId = reportData.reportId || ('REP-' + Date.now() + '-' + Math.floor(Math.random() * 1000));
     const uniqueUuid = reportData.uniqueUuid || this.generateUUID();
     const createdTimestamp = new Date().toISOString();
