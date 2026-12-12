@@ -6,7 +6,7 @@
  */
 
 // Must match APP_VERSION in Code.gs. Land owner edits are refused by the server when they differ.
-const FRONTEND_VERSION = '5.4.0';
+const FRONTEND_VERSION = '5.5.0';
 
 class FarmOpsApp {
   constructor() {
