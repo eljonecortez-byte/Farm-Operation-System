@@ -129,7 +129,7 @@ Object.assign(FarmOpsApp.prototype, {
     const st = this.tmState(), e = (v) => this.esc(v), pend = st.queue || [];
     let body;
     if (!st.data) body = `<div class="pr-card pr-pad"><b>No data on this phone yet.</b><p class="pr-cap">Connect to the internet once to load Travel Monitoring.</p></div>`;
-    else body = ({ board: () => this.tmBoardHtml(), req: () => this.tmReqHtml(), sch: () => this.tmSchHtml(), trv: () => this.tmTrvHtml(), rcv: () => this.tmRcvHtml(), mat: () => this.tmMatHtml(), tra: () => this.tmTraHtml() }[st.tab] || (() => this.tmBoardHtml()))();
+    else body = ({ board: () => this.tmBoardHtml(), req: () => this.tmReqHtml(), sch: () => this.tmSchHtml(), trv: () => this.tmTrvHtml(), rcv: () => this.tmRcvHtml(), mat: () => this.tmMatHtml(), tra: () => this.tmTraHtml(), trips: () => this.tmTripsHtml() }[st.tab] || (() => this.tmBoardHtml()))();
     root.innerHTML = `<div class="prod-root pm-root tm-root">
       <div class="pr-tabs" role="tablist">${this.tmTabs().map(([k, ic, l]) => `<button type="button" role="tab" aria-selected="${st.tab === k}" class="${st.tab === k ? 'on' : ''}" onclick="app.navigateTo('travel:${k}')">${ic} ${e(l)}</button>`).join('')}</div>
       ${pend.length ? `<div class="pr-pending ${pend.some((q) => q.error) ? 'bad' : ''}"><div><b>${pend.length} entr${pend.length === 1 ? 'y' : 'ies'} waiting on this phone</b>
@@ -496,7 +496,7 @@ Object.assign(FarmOpsApp.prototype, {
     this.closeSidebar();
     this.renderNavLinks();
     const titleEl = document.getElementById('page-title-text');
-    if (titleEl) titleEl.textContent = 'Travel Monitoring · ' + ((TM_TABS.find((t) => t[0] === tab) || [])[2] || '');
+    if (titleEl) titleEl.textContent = 'Travel Monitoring · ' + ((this.tmTabs().find((t) => t[0] === tab) || [])[2] || '');
     window.scrollTo({ top: 0, behavior: 'smooth' });
     await this.renderTravelView(document.getElementById('view-content-root'), tab);
   };
