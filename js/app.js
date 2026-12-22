@@ -604,6 +604,10 @@ class FarmOpsApp {
       setTimeout(() => this.openChangePasswordModal(true), 300);
     }
 
+    // v5.8.1: Land Owner Enrollment drawn again after an edit keeps its filters and scroll position
+    const sameEnr = viewName === 'landowner-enrollment' && this.currentView === 'landowner-enrollment';
+    const keepY = sameEnr ? window.scrollY : 0;
+    if (viewName === 'landowner-enrollment' && !sameEnr) this._enrFilter = null;   // coming from another page: start clean
     this.currentView = viewName;
     this.closeSidebar();
     this.renderNavLinks();
@@ -612,7 +616,8 @@ class FarmOpsApp {
     const container = document.getElementById('view-content-root');
 
     // Scroll to top
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (!sameEnr) window.scrollTo({ top: 0, behavior: 'smooth' });
+    else this._enrKeepY = keepY;
 
     switch (viewName) {
       case 'dashboard':
@@ -3865,7 +3870,16 @@ class FarmOpsApp {
     this._enr = { landowners, blocks, parcels, existing: null, rowId: 0, seqOf };
     this.checkServerVersion(container);
     this.addEnrollmentEntry(false);
+    // v5.8.1: put back the search / status / Farm & Block filter used before the edit
+    const f = this._enrFilter;
+    if (f) {
+      const q = document.getElementById('enr-search'), st = document.getElementById('enr-status'), fb = document.getElementById('enr-fb');
+      if (q) q.value = f.q || '';
+      if (st && [...st.options].some((o) => o.value === f.st)) st.value = f.st;
+      if (fb && [...fb.options].some((o) => o.value === f.fb)) fb.value = f.fb;
+    }
     this.filterEnrollmentTable();
+    if (this._enrKeepY) { const y = this._enrKeepY; this._enrKeepY = 0; requestAnimationFrame(() => window.scrollTo({ top: y })); }
   }
 
   /** Warns when the Apps Script server and this app are not the same version (old cache or old deployment). */
@@ -4257,6 +4271,7 @@ class FarmOpsApp {
     const q = (document.getElementById('enr-search')?.value || '').trim().toLowerCase();
     const st = document.getElementById('enr-status')?.value || 'Active';
     const fb = document.getElementById('enr-fb')?.value || 'ALL';
+    this._enrFilter = { q: document.getElementById('enr-search')?.value || '', st, fb };
     document.querySelectorAll('.enr-row').forEach((row) => {
       const matchText = !q || row.dataset.search.includes(q);
       const active = row.dataset.status === 'Active';
