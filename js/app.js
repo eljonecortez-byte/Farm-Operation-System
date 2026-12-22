@@ -3791,6 +3791,7 @@ class FarmOpsApp {
           <option value="ALL">All Farm &amp; Blocks</option>
           ${fbCatalog.farms.map((f) => f.blocks.map((c) => `<option value="${e(c.code)}">${e(c.full)}</option>`).join('')).join('')}
         </select>
+        <button type="button" class="btn btn-outline" onclick="app.reloadEnrollmentFromSheet()" title="Read the latest FarmsAndBlocks / LandOwners sheets (after editing them in Google Sheets)">🔄 Reload from sheet</button>
         <button type="button" id="enr-clear" class="btn btn-outline" style="display:none" onclick="app.clearEnrollmentFilters()" title="Filters stay after you edit a row until you clear them (v5.8.2)">✕ Clear filters</button>
       </div>
 
@@ -4266,6 +4267,13 @@ class FarmOpsApp {
       }
     };
     this.openModal('form-modal');
+  }
+
+  /** v5.8.3: after editing the FarmsAndBlocks sheet by hand — read it again and redraw (filters and scroll kept). */
+  async reloadEnrollmentFromSheet() {
+    if (!navigator.onLine) { this.showToast('Reload needs internet.', 'warning'); return; }
+    try { this.showToast('Reading the Google Sheet…', 'info'); await syncService.pullMasterData(); this.showToast('Land owner list updated from the sheet.', 'success'); await this.navigateTo('landowner-enrollment'); }
+    catch (err) { this.showToast(err.message, 'error'); }
   }
 
   clearEnrollmentFilters() {
