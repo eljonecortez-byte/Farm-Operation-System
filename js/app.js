@@ -607,7 +607,6 @@ class FarmOpsApp {
     // v5.8.1: Land Owner Enrollment drawn again after an edit keeps its filters and scroll position
     const sameEnr = viewName === 'landowner-enrollment' && this.currentView === 'landowner-enrollment';
     const keepY = sameEnr ? window.scrollY : 0;
-    if (viewName === 'landowner-enrollment' && !sameEnr) this._enrFilter = null;   // coming from another page: start clean
     this.currentView = viewName;
     this.closeSidebar();
     this.renderNavLinks();
@@ -3792,6 +3791,7 @@ class FarmOpsApp {
           <option value="ALL">All Farm &amp; Blocks</option>
           ${fbCatalog.farms.map((f) => f.blocks.map((c) => `<option value="${e(c.code)}">${e(c.full)}</option>`).join('')).join('')}
         </select>
+        <button type="button" id="enr-clear" class="btn btn-outline" style="display:none" onclick="app.clearEnrollmentFilters()" title="Filters stay after you edit a row until you clear them (v5.8.2)">✕ Clear filters</button>
       </div>
 
       <div class="card" style="padding: 0; overflow: hidden;">
@@ -3871,7 +3871,8 @@ class FarmOpsApp {
     this.checkServerVersion(container);
     this.addEnrollmentEntry(false);
     // v5.8.1: put back the search / status / Farm & Block filter used before the edit
-    const f = this._enrFilter;
+    let f = this._enrFilter;
+    if (!f) { try { f = JSON.parse(sessionStorage.getItem('enrFilter') || 'null'); } catch (e2) { f = null; } }
     if (f) {
       const q = document.getElementById('enr-search'), st = document.getElementById('enr-status'), fb = document.getElementById('enr-fb');
       if (q) q.value = f.q || '';
@@ -4267,11 +4268,20 @@ class FarmOpsApp {
     this.openModal('form-modal');
   }
 
+  clearEnrollmentFilters() {
+    const q = document.getElementById('enr-search'), st = document.getElementById('enr-status'), fb = document.getElementById('enr-fb');
+    if (q) q.value = ''; if (st) st.value = 'Active'; if (fb) fb.value = 'ALL';
+    this.filterEnrollmentTable();
+  }
+
   filterEnrollmentTable() {
     const q = (document.getElementById('enr-search')?.value || '').trim().toLowerCase();
     const st = document.getElementById('enr-status')?.value || 'Active';
     const fb = document.getElementById('enr-fb')?.value || 'ALL';
     this._enrFilter = { q: document.getElementById('enr-search')?.value || '', st, fb };
+    try { sessionStorage.setItem('enrFilter', JSON.stringify(this._enrFilter)); } catch (e) { /* private mode */ }
+    const clr = document.getElementById('enr-clear');
+    if (clr) clr.style.display = this._enrFilter.q || st !== 'Active' || fb !== 'ALL' ? '' : 'none';
     document.querySelectorAll('.enr-row').forEach((row) => {
       const matchText = !q || row.dataset.search.includes(q);
       const active = row.dataset.status === 'Active';
